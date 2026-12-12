@@ -104,6 +104,8 @@ export type DiagramAttrs = {
   documentFileId?: string
   /** OEF identity: entityId = id представления из exchange XML. */
   oef?: OefNodeAttrs
+  /** Значения свойств типа диаграммы */
+  typeProperties?: Record<string, unknown>
 }
 
 export { createId } from '@/utils/createId'
@@ -323,6 +325,10 @@ export const parseDiagramAttrs = (raw: string | null | undefined): DiagramAttrs 
   if (oef) {
     result.oef = oef
   }
+  const typeProperties = toClonedRecord(data.typeProperties)
+  if (Object.keys(typeProperties).length > 0) {
+    result.typeProperties = typeProperties
+  }
   return result
 }
 
@@ -330,7 +336,13 @@ export const serializeNodeAttrs = (attrs: ModelNodeAttrs): string => JSON.string
 
 export const serializeLinkAttrs = (attrs: ModelLinkAttrs): string => JSON.stringify(attrs)
 
-export const serializeDiagramAttrs = (attrs: DiagramAttrs): string => JSON.stringify(attrs)
+export const serializeDiagramAttrs = (attrs: DiagramAttrs): string => {
+  const { typeProperties, ...rest } = attrs
+  if (typeProperties && Object.keys(typeProperties).length > 0) {
+    return JSON.stringify({ ...rest, typeProperties })
+  }
+  return JSON.stringify(rest)
+}
 
 export const resolveComponentByNodeType = (
   components: ComponentResponse[],

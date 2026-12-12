@@ -5,6 +5,7 @@ import type { ComponentResponse } from '@/types/api'
 import { parseEntityAttrs } from '@/domain/attrs/notationAttrs'
 import { resolvePaletteIconName } from '@/utils/paletteIcon'
 import { useLibraryIcons } from '@/composables/useLibraryIcons'
+import { filterPaletteComponentsByNodeTypes } from '../../utils/diagramTypeRestrictions'
 
 const props = defineProps<{
   hasActiveDiagram: boolean
@@ -13,6 +14,8 @@ const props = defineProps<{
   paletteVisible: boolean
   activeNotationId: string | null
   components: ComponentResponse[]
+  /** null или пусто — без ограничения; иначе компоненты других типов нод скрыты */
+  allowedNodeTypeIds?: string[] | null
   remotePointerStyle: { left: string; top: string } | null
 }>()
 
@@ -55,9 +58,10 @@ const onDragContainerStart = (event: DragEvent) => {
 const paletteItems = computed(() => {
   const notationId = props.activeNotationId
   if (!notationId) return []
-  return props.components
-    .filter(component => component.notationId === notationId)
-    .map(component => {
+  return filterPaletteComponentsByNodeTypes(
+    props.components.filter(component => component.notationId === notationId),
+    props.allowedNodeTypeIds
+  ).map(component => {
       const parsedAttrs = parseEntityAttrs(component.attrs ?? null)
       const fillColor = parsedAttrs.diagramStyle?.fillColor?.trim()
       const paletteGroup =

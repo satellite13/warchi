@@ -11,6 +11,11 @@ import {
   resolveOwnerLabel,
 } from '@/utils/resolveOwnerNames'
 import { parseTypeAttrs, serializeTypeAttrs } from '@/domain/attrs/notationAttrs'
+import {
+  normalizeUniqueBy,
+  parseDiagramTypeAttrs,
+  serializeDiagramTypeAttrs,
+} from '@/domain/attrs/diagramTypeAttrs'
 import { useCustomPropertyEditor } from '@/composables/useCustomPropertyEditor'
 import { createId } from '@/utils/createId'
 import { formatTypeOperationError } from '@/utils/formatEntityError'
@@ -22,6 +27,7 @@ import type {
   LinkTypeResponse,
   LinkTypeRequest,
   LinkTypeUpdateRequest,
+  DiagramTypeResponse,
   ComponentResponse,
   RelationResponse,
 } from '@/types/api'
@@ -29,7 +35,33 @@ import type { AccessPermission, PaginatedResponse, NotationData } from '@/types/
 import { paginatedContent } from '@/utils/paginatedResponse'
 import { resolvePaletteIconName, type PaletteIconAttrs } from '@/utils/paletteIcon'
 
-export type TypeKind = 'node' | 'link'
+export type TypeKind = 'node' | 'link' | 'diagram'
+
+const TYPE_ENDPOINTS: Record<TypeKind, string> = {
+  node: '/node-types',
+  link: '/link-types',
+  diagram: '/diagram-types',
+}
+
+/** attrs типа: у типов диаграмм свой формат `{ tags, customProperties, uniqueBy }` */
+export function parseTypeItemAttrs(kind: TypeKind, raw: string | null): TypeParsedAttrs {
+  if (kind !== 'diagram') return parseTypeAttrs(raw)
+  const attrs = parseDiagramTypeAttrs(raw)
+  return {
+    tags: attrs.tags,
+    customProperties: attrs.customProperties,
+    uniqueBy: attrs.uniqueBy,
+    notationIds: attrs.notationIds,
+    allowedNodeTypeIds: attrs.allowedNodeTypeIds,
+    allowedLinkTypeIds: attrs.allowedLinkTypeIds,
+    ...(attrs.documentFileId ? { documentFileId: attrs.documentFileId } : {}),
+  }
+}
+
+export function serializeTypeItemAttrs(kind: TypeKind, attrs: TypeParsedAttrs): string {
+  if (kind !== 'diagram') return serializeTypeAttrs(attrs)
+  return serializeDiagramTypeAttrs(attrs)
+}
 
 export interface TypeItem {
   id: string
@@ -45,7 +77,10 @@ export interface TypeItem {
   _isDirty?: boolean
 }
 
-function toTypeItem(resp: NodeTypeResponse | LinkTypeResponse, kind: TypeKind): TypeItem {
+function toTypeItem(
+  resp: NodeTypeResponse | LinkTypeResponse | DiagramTypeResponse,
+  kind: TypeKind
+): TypeItem {
   return {
     id: resp.id,
     name: resp.name,
@@ -55,7 +90,7 @@ function toTypeItem(resp: NodeTypeResponse | LinkTypeResponse, kind: TypeKind): 
     accessPermission: resp.accessPermission ?? null,
     canEdit: resp.canEdit ?? null,
     kind,
-    parsedAttrs: parseTypeAttrs(resp.attrs ?? null),
+    parsedAttrs: parseTypeItemAttrs(kind, resp.attrs ?? null),
   }
 }
 
@@ -66,6 +101,13 @@ export function useTypeEditor() {
 
   const nodeTypes: Ref<TypeItem[]> = ref([])
   const linkTypes: Ref<TypeItem[]> = ref([])
+  const diagramTypes: Ref<TypeItem[]> = ref([])
+
+  function listFor(kind: TypeKind): Ref<TypeItem[]> {
+    if (kind === 'node') return nodeTypes
+    if (kind === 'link') return linkTypes
+    return diagramTypes
+  }
   const selectedTypeId = ref<string | null>(null)
   const isLoading = ref(false)
   const {
@@ -85,6 +127,7 @@ export function useTypeEditor() {
     return (
       nodeTypes.value.find(t => t.id === selectedTypeId.value) ??
       linkTypes.value.find(t => t.id === selectedTypeId.value) ??
+      diagramTypes.value.find(t => t.id === selectedTypeId.value) ??
       null
     )
   })
@@ -101,7 +144,9 @@ export function useTypeEditor() {
   })
 
   function collectOwnerIds(extraOwnerId?: string | null): string[] {
-    const ids = [...nodeTypes.value, ...linkTypes.value].map(item => item.ownerId)
+    const ids = [...nodeTypes.value, ...linkTypes.value, ...diagramTypes.value].map(
+      item => item.ownerId
+    )
     if (extraOwnerId) ids.push(extraOwnerId)
     return ids
   }
@@ -138,9 +183,10 @@ export function useTypeEditor() {
     try {
       const query = listParams()
 
-      const [nodeResult, linkResult] = await Promise.all([
+      const [nodeResult, linkResult, diagramResult] = await Promise.all([
         apiGet<PaginatedResponse<NodeTypeResponse>>(`/node-types?${query.toString()}`),
         apiGet<PaginatedResponse<LinkTypeResponse>>(`/link-types?${query.toString()}`),
+        apiGet<PaginatedResponse<DiagramTypeResponse>>(`/diagram-types?${query.toString()}`),
       ])
 
       if (nodeResult.success) {
@@ -149,8 +195,12 @@ export function useTypeEditor() {
       if (linkResult.success) {
         linkTypes.value = paginatedContent(linkResult.data).map(r => toTypeItem(r, 'link'))
       }
+      // Бэкенд без /diagram-types: группа остаётся пустой, остальные типы работают.
+      if (diagramResult?.success) {
+        diagramTypes.value = paginatedContent(diagramResult.data).map(r => toTypeItem(r, 'diagram'))
+      }
 
-      const allTypes = [...nodeTypes.value, ...linkTypes.value]
+      const allTypes = [...nodeTypes.value, ...linkTypes.value, ...diagramTypes.value]
       await loadOwnerDisplayNames(allTypes.map(item => item.ownerId))
     } finally {
       isLoading.value = false
@@ -190,87 +240,57 @@ export function useTypeEditor() {
       name: '',
       ownerId: currentUser.value?.id ?? '',
       kind,
-      parsedAttrs: { customProperties: [] },
+      parsedAttrs:
+        kind === 'diagram'
+          ? { tags: [], customProperties: [], uniqueBy: [] }
+          : { customProperties: [] },
       _isNew: true,
     }
-    if (kind === 'node') {
-      nodeTypes.value.push(item)
-    } else {
-      linkTypes.value.push(item)
-    }
+    listFor(kind).value.push(item)
     selectedTypeId.value = item.id
   }
 
   async function saveType(item: TypeItem): Promise<boolean> {
     startSave()
 
-    const attrs = serializeTypeAttrs(item.parsedAttrs)
+    const attrs = serializeTypeItemAttrs(item.kind, item.parsedAttrs)
     const requestOwnerId = item.ownerId || undefined
+    const endpoint = TYPE_ENDPOINTS[item.kind]
+    const list = listFor(item.kind)
 
     try {
       if (item._isNew) {
-        if (item.kind === 'node') {
-          const body: NodeTypeRequest = {
-            name: item.name,
-            ownerId: requestOwnerId,
-            attrs,
-          }
-          const result = await apiPost<NodeTypeResponse>('/node-types', body)
-          if (!result.success) {
-            failSave(formatTypeOperationError('save', result.error.status, result.error.message))
-            return false
-          }
-          const idx = nodeTypes.value.findIndex(t => t.id === item.id)
-          if (idx !== -1) {
-            const updated = toTypeItem(result.data, 'node')
-            nodeTypes.value[idx] = updated
-            if (selectedTypeId.value === item.id) {
-              selectedTypeId.value = updated.id
-            }
-          }
-        } else {
-          const body: LinkTypeRequest = {
-            name: item.name,
-            ownerId: requestOwnerId,
-            attrs,
-          }
-          const result = await apiPost<LinkTypeResponse>('/link-types', body)
-          if (!result.success) {
-            failSave(formatTypeOperationError('save', result.error.status, result.error.message))
-            return false
-          }
-          const idx = linkTypes.value.findIndex(t => t.id === item.id)
-          if (idx !== -1) {
-            const updated = toTypeItem(result.data, 'link')
-            linkTypes.value[idx] = updated
-            if (selectedTypeId.value === item.id) {
-              selectedTypeId.value = updated.id
-            }
+        const body: NodeTypeRequest | LinkTypeRequest = {
+          name: item.name,
+          ownerId: requestOwnerId,
+          attrs,
+        }
+        const result = await apiPost<NodeTypeResponse | LinkTypeResponse>(endpoint, body)
+        if (!result.success) {
+          failSave(formatTypeOperationError('save', result.error.status, result.error.message))
+          return false
+        }
+        const idx = list.value.findIndex(t => t.id === item.id)
+        if (idx !== -1) {
+          const updated = toTypeItem(result.data, item.kind)
+          list.value[idx] = updated
+          if (selectedTypeId.value === item.id) {
+            selectedTypeId.value = updated.id
           }
         }
       } else {
-        if (item.kind === 'node') {
-          const body: NodeTypeUpdateRequest = { name: item.name, attrs }
-          const result = await apiPut<NodeTypeResponse>(`/node-types/${item.id}`, body)
-          if (!result.success) {
-            failSave(formatTypeOperationError('save', result.error.status, result.error.message))
-            return false
-          }
-          const idx = nodeTypes.value.findIndex(t => t.id === item.id)
-          if (idx !== -1) {
-            nodeTypes.value[idx] = toTypeItem(result.data, 'node')
-          }
-        } else {
-          const body: LinkTypeUpdateRequest = { name: item.name, attrs }
-          const result = await apiPut<LinkTypeResponse>(`/link-types/${item.id}`, body)
-          if (!result.success) {
-            failSave(formatTypeOperationError('save', result.error.status, result.error.message))
-            return false
-          }
-          const idx = linkTypes.value.findIndex(t => t.id === item.id)
-          if (idx !== -1) {
-            linkTypes.value[idx] = toTypeItem(result.data, 'link')
-          }
+        const body: NodeTypeUpdateRequest | LinkTypeUpdateRequest = { name: item.name, attrs }
+        const result = await apiPut<NodeTypeResponse | LinkTypeResponse>(
+          `${endpoint}/${item.id}`,
+          body
+        )
+        if (!result.success) {
+          failSave(formatTypeOperationError('save', result.error.status, result.error.message))
+          return false
+        }
+        const idx = list.value.findIndex(t => t.id === item.id)
+        if (idx !== -1) {
+          list.value[idx] = toTypeItem(result.data, item.kind)
         }
       }
       completeSave()
@@ -289,7 +309,7 @@ export function useTypeEditor() {
     startSave()
 
     try {
-      const path = item.kind === 'node' ? `/node-types/${item.id}` : `/link-types/${item.id}`
+      const path = `${TYPE_ENDPOINTS[item.kind]}/${item.id}`
       const result = await apiDelete<void>(path)
       if (!result.success) {
         failSave(formatTypeOperationError('delete', result.error.status, result.error.message))
@@ -304,11 +324,8 @@ export function useTypeEditor() {
   }
 
   function removeLocal(item: TypeItem) {
-    if (item.kind === 'node') {
-      nodeTypes.value = nodeTypes.value.filter(t => t.id !== item.id)
-    } else {
-      linkTypes.value = linkTypes.value.filter(t => t.id !== item.id)
-    }
+    const list = listFor(item.kind)
+    list.value = list.value.filter(t => t.id !== item.id)
     if (selectedTypeId.value === item.id) {
       selectedTypeId.value = null
     }
@@ -319,12 +336,53 @@ export function useTypeEditor() {
     onMutateItem: (id, apply) => {
       const item =
         nodeTypes.value.find(entry => entry.id === id) ??
-        linkTypes.value.find(entry => entry.id === id)
+        linkTypes.value.find(entry => entry.id === id) ??
+        diagramTypes.value.find(entry => entry.id === id)
       if (!item) return
       apply(item)
+      if (item.kind === 'diagram') syncUniqueBy(item)
       markTypeDirty(item)
     },
   })
+
+  /** uniqueBy ссылается на имена обязательных свойств: убираем ставшие недопустимыми. */
+  function syncUniqueBy(item: TypeItem): void {
+    if (item.kind !== 'diagram' || !item.parsedAttrs.uniqueBy) return
+    const next = normalizeUniqueBy(
+      item.parsedAttrs.uniqueBy,
+      item.parsedAttrs.customProperties ?? []
+    )
+    if (next.length !== item.parsedAttrs.uniqueBy.length) item.parsedAttrs.uniqueBy = next
+  }
+
+  type DiagramTypeIdListKey = 'notationIds' | 'allowedNodeTypeIds' | 'allowedLinkTypeIds'
+
+  /** Ограничения типа диаграммы: нотации, типы нод, типы связей. Пустой список = без ограничения. */
+  function setDiagramTypeIdList(item: TypeItem, key: DiagramTypeIdListKey, ids: string[]): void {
+    if (item.kind !== 'diagram') return
+    item.parsedAttrs[key] = [...new Set(ids.filter(Boolean))]
+    markTypeDirty(item)
+  }
+
+  /** Нотации для мультивыбора в типе диаграммы (грузятся при первом выборе такого типа). */
+  const notationOptions: Ref<{ id: string; label: string }[]> = ref([])
+  let notationOptionsLoaded = false
+  async function loadNotationOptions(): Promise<void> {
+    if (notationOptionsLoaded) return
+    notationOptionsLoaded = true
+    try {
+      const notations = await fetchAllPages<NotationData>('/notations')
+      notationOptions.value = notations.map(n => ({ id: n.id, label: `${n.name} (${n.version})` }))
+    } catch {
+      notationOptionsLoaded = false
+    }
+  }
+
+  function setUniqueBy(item: TypeItem, names: string[]): void {
+    if (item.kind !== 'diagram') return
+    item.parsedAttrs.uniqueBy = normalizeUniqueBy(names, item.parsedAttrs.customProperties ?? [])
+    markTypeDirty(item)
+  }
 
   function addCustomProperty(_item?: TypeItem) {
     customPropertyEditor.addCustomProperty()
@@ -376,7 +434,8 @@ export function useTypeEditor() {
   const isLoadingUsages = ref(false)
 
   async function loadUsages(item: TypeItem) {
-    if (item._isNew) {
+    // Использование типа диаграммы видно только серверу (permanent delete → 409).
+    if (item._isNew || item.kind === 'diagram') {
       typeUsages.value = []
       return
     }
@@ -442,6 +501,7 @@ export function useTypeEditor() {
 
   watch(selectedTypeId, () => {
     const item = selectedType.value
+    if (item?.kind === 'diagram') void loadNotationOptions()
     if (item) {
       loadUsages(item)
     } else {
@@ -453,6 +513,7 @@ export function useTypeEditor() {
     currentUserId,
     nodeTypes,
     linkTypes,
+    diagramTypes,
     selectedType,
     selectedTypeId,
     isLoading,
@@ -470,6 +531,11 @@ export function useTypeEditor() {
     deleteType,
     addCustomProperty,
     removeCustomProperty,
+    setUniqueBy,
+    syncUniqueBy,
+    setDiagramTypeIdList,
+    notationOptions,
+    loadNotationOptions,
     typeUsages,
     isLoadingUsages,
     loadUsages,

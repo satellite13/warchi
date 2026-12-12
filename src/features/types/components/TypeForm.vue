@@ -10,6 +10,8 @@ import { DEFAULT_ENTITY_ICONS } from "@/config/iconOptions"
 import PropertyRow from "@/components/properties/PropertyRow.vue"
 import FormSection from "@/components/forms/FormSection.vue"
 import EmptyState from "@/components/list/EmptyState.vue"
+import MultiSelect from "@/components/forms/MultiSelect.vue"
+import { uniqueByCandidateNames } from "@/domain/attrs/diagramTypeAttrs"
 
 const props = withDefaults(
   defineProps<{
@@ -25,8 +27,18 @@ const props = withDefaults(
     /** false при шаре VIEW без страницы: скрыть кнопку wiki */
     showDocButton?: boolean
     onMutateProperty?: (propertyId: string, apply: (p: CustomProperty) => void) => void
+    notationOptions?: Array<{ id: string; label: string }>
+    nodeTypeOptions?: Array<{ id: string; label: string }>
+    linkTypeOptions?: Array<{ id: string; label: string }>
   }>(),
-  { canEdit: true, showDocButton: true, onMutateProperty: undefined }
+  {
+    canEdit: true,
+    showDocButton: true,
+    onMutateProperty: undefined,
+    notationOptions: () => [],
+    nodeTypeOptions: () => [],
+    linkTypeOptions: () => [],
+  }
 )
 
 const emit = defineEmits<{
@@ -40,6 +52,8 @@ const emit = defineEmits<{
   updateHideInTree: [value: boolean]
   updateIcon: [value: string]
   share: []
+  updateUniqueBy: [value: string[]]
+  updateIdList: [key: 'notationIds' | 'allowedNodeTypeIds' | 'allowedLinkTypeIds', value: string[]]
 }>()
 
 const expandedIds = reactive(new Set<string>())
@@ -50,6 +64,53 @@ const toggleCollapse = (id: string) => {
   if (expandedIds.has(id)) expandedIds.delete(id)
   else expandedIds.add(id)
 }
+
+const formTitle = computed(() => {
+  if (props.selectedType.kind === 'diagram') return t('diagramTypes.entityTitle')
+  return props.selectedType.kind === 'node' ? t('types.nodeType') : t('types.linkType')
+})
+
+const formIcon = computed(() => {
+  if (props.selectedType.kind === 'diagram') return 'dashboard'
+  return props.selectedType.kind === 'node' ? DEFAULT_ENTITY_ICONS.nodeType : DEFAULT_ENTITY_ICONS.link
+})
+
+const uniqueByOptions = computed(() =>
+  uniqueByCandidateNames(props.selectedType.parsedAttrs.customProperties ?? []).map(name => ({
+    id: name,
+    label: name,
+  }))
+)
+
+const withSelected = (
+  options: Array<{ id: string; label: string }>,
+  selected: string[] | undefined
+): Array<{ id: string; label: string }> => {
+  const known = new Set(options.map(option => option.id))
+  const missing = (selected ?? []).filter(id => !known.has(id)).map(id => ({ id, label: id }))
+  return [...options, ...missing]
+}
+
+const restrictionRows = computed(() => {
+  const attrs = props.selectedType.parsedAttrs
+  return [
+    {
+      key: 'notationIds' as const,
+      label: t('diagramTypes.notations'),
+      options: withSelected(props.notationOptions, attrs.notationIds),
+    },
+    {
+      key: 'allowedNodeTypeIds' as const,
+      label: t('diagramTypes.allowedNodeTypes'),
+      options: withSelected(props.nodeTypeOptions, attrs.allowedNodeTypeIds),
+    },
+    {
+      key: 'allowedLinkTypeIds' as const,
+      label: t('diagramTypes.allowedLinkTypes'),
+      options: withSelected(props.linkTypeOptions, attrs.allowedLinkTypeIds),
+    },
+  ]
+})
 
 const filteredCustomProperties = computed(() => {
   const allProps = props.selectedType.parsedAttrs.customProperties ?? []
@@ -78,8 +139,8 @@ watch(
 <template>
   <div class="type-form">
     <EditorFormHeader
-      :title="selectedType.kind === 'node' ? t('types.nodeType') : t('types.linkType')"
-      :icon="selectedType.kind === 'node' ? DEFAULT_ENTITY_ICONS.nodeType : DEFAULT_ENTITY_ICONS.link"
+      :title="formTitle"
+      :icon="formIcon"
       help-docs-section="types"
       :help-title="t('types.helpTitle')"
       :is-dirty="isDirty"
@@ -155,6 +216,35 @@ watch(
             <span>{{ t("types.hideInTreeToggle") }}</span>
           </label>
         </div>
+        <div v-if="selectedType.kind === 'diagram'" class="form-row">
+          <label class="form-label" :title="t('diagramTypes.uniqueByHint')">
+            {{ t("diagramTypes.uniqueBy") }}
+          </label>
+          <div class="type-form__unique-by">
+            <MultiSelect
+              :model-value="selectedType.parsedAttrs.uniqueBy ?? []"
+              :options="uniqueByOptions"
+              :placeholder="t('diagramTypes.uniqueByNone')"
+              :empty-text="t('diagramTypes.uniqueByEmpty')"
+              :disabled="!canEdit || uniqueByOptions.length === 0"
+              @update:model-value="emit('updateUniqueBy', $event)"
+            />
+          </div>
+        </div>
+        <template v-if="selectedType.kind === 'diagram'">
+          <div v-for="row in restrictionRows" :key="row.key" class="form-row">
+            <label class="form-label" :title="t('diagramTypes.restrictionHint')">
+              {{ row.label }}
+            </label>
+            <MultiSelect
+              :model-value="selectedType.parsedAttrs[row.key] ?? []"
+              :options="row.options"
+              :placeholder="t('diagramTypes.restrictionAny')"
+              :disabled="!canEdit"
+              @update:model-value="emit('updateIdList', row.key, $event)"
+            />
+          </div>
+        </template>
       </FormSection>
 
       <!-- Custom Properties -->

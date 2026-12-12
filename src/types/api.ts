@@ -84,6 +84,10 @@ export interface DiagramResponse extends BaseEntityResponse {
   modelId: string
   nodeId?: string | null
   notationId: string
+  /** Тип диаграммы из каталога `/diagram-types`; null — обычная диаграмма без типа */
+  diagramTypeId?: string | null
+  /** Серия версий одной диаграммы */
+  seriesId?: string | null
 }
 
 export interface DiagramRequest {
@@ -93,6 +97,7 @@ export interface DiagramRequest {
   modelId: string
   nodeId?: string | null
   notationId: string
+  diagramTypeId?: string | null
   attrs?: string | null
 }
 
@@ -103,6 +108,9 @@ export interface DiagramUpdateRequest {
   modelId?: string | null
   nodeId?: string | null
   notationId?: string | null
+  /** null оставляет сохранённый тип; снять тип можно только через clearDiagramType */
+  diagramTypeId?: string | null
+  clearDiagramType?: boolean
   attrs?: string | null
 }
 
@@ -304,6 +312,25 @@ export type LinkTypeRequest = OwnedTypeRequest
 
 export type LinkTypeUpdateRequest = OwnedTypeUpdateRequest
 
+// ── Diagram Types ──
+
+/** `/diagram-types`: формат как у link types; attrs = { tags, customProperties, uniqueBy } */
+export type DiagramTypeResponse = OwnedTypeResponse
+
+export type DiagramTypeRequest = OwnedTypeRequest
+
+export type DiagramTypeUpdateRequest = OwnedTypeUpdateRequest
+
+/** Тело 409 при нарушении `uniqueBy` типа диаграммы */
+export interface DiagramTypeUniqueConflictResponse {
+  error: 'diagram_type_unique_conflict'
+  message?: string | null
+  diagramTypeId: string
+  values: Record<string, unknown>
+  conflictDiagramId?: string | null
+  conflictDiagramName?: string | null
+}
+
 // ── Node Shapes (custom node outline catalog) ──
 
 export interface NodeShapeResponse extends BaseEntityResponse {
@@ -422,7 +449,7 @@ export interface PermissionCheckResponse {
 // ── Access shares ──
 
 export type ShareResourceType =
-  'MODEL' | 'NOTATION' | 'NODE_TYPE' | 'LINK_TYPE' | 'NODE_SHAPE' | 'VALIDATION_SCRIPT'
+  'MODEL' | 'NOTATION' | 'NODE_TYPE' | 'LINK_TYPE' | 'DIAGRAM_TYPE' | 'NODE_SHAPE' | 'VALIDATION_SCRIPT'
 export type SharePermission = 'VIEW' | 'EDIT'
 
 export type ShareGranteeRole = 'architect' | 'editor' | 'reader' | 'viewer'

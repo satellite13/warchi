@@ -56,6 +56,7 @@ export interface BatchSaveRequest {
       version: string
       notationId: string
       nodeId: string | null
+      diagramTypeId?: string | null
       attrs: string | null
       replaceDeletedId?: string
     }>
@@ -65,6 +66,8 @@ export interface BatchSaveRequest {
       version: string
       notationId: string
       nodeId: string | null
+      diagramTypeId?: string | null
+      clearDiagramType?: boolean
       attrs: string | null
       baseUpdatedAt?: string | null
     }>
@@ -163,6 +166,7 @@ export function buildBatchSaveRequest(
           version: d.version,
           notationId: d.notationId,
           nodeId: d.nodeId ?? null,
+          diagramTypeId: d.diagramTypeId ?? null,
           attrs: serializeDiagramAttrs(d.parsedAttrs),
           ...(d._replaceDeletedId ? { replaceDeletedId: d._replaceDeletedId } : {}),
         })),
@@ -174,6 +178,8 @@ export function buildBatchSaveRequest(
           version: d.version,
           notationId: d.notationId,
           nodeId: d.nodeId ?? null,
+          diagramTypeId: d.diagramTypeId ?? null,
+          ...(!d.diagramTypeId && d._savedDiagramTypeId ? { clearDiagramType: true } : {}),
           // Unhydrated list rows have empty parsedAttrs — omit canvas so the
           // server keeps the stored instances (folder move / rename only).
           // Where _attrsPending is set but the row still carries local canvas

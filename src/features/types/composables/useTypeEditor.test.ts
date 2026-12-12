@@ -243,4 +243,146 @@ describe('useTypeEditor', () => {
 
     expect(editor.typeUsages.value).toEqual([])
   })
+
+  describe('типы диаграмм', () => {
+    const requiredProp = (name: string, required = true) => ({
+      id: `p-${name}`,
+      name,
+      type: 'string' as const,
+      required,
+      min: null,
+      max: null,
+    })
+
+    it('loadAll загружает /diagram-types в отдельную группу', async () => {
+      vi.mocked(apiGet).mockImplementation(async (path: string) => {
+        if (path.startsWith('/diagram-types')) {
+          return ok(
+            page([
+              {
+                id: 'dt-1',
+                name: 'Deployment',
+                ownerId: 'owner-1',
+                attrs: JSON.stringify({
+                  customProperties: [requiredProp('product')],
+                  uniqueBy: ['product'],
+                }),
+              },
+            ])
+          )
+        }
+        return ok(page([]))
+      })
+      const editor = effectScope().run(() => useTypeEditor())!
+
+      await editor.loadAll()
+
+      expect(editor.diagramTypes.value).toHaveLength(1)
+      expect(editor.diagramTypes.value[0]).toMatchObject({
+        kind: 'diagram',
+        parsedAttrs: { uniqueBy: ['product'] },
+      })
+      expect(editor.nodeTypes.value).toEqual([])
+    })
+
+    it('loadAll не ломается, если /diagram-types недоступен', async () => {
+      vi.mocked(apiGet).mockImplementation(async (path: string) =>
+        path.startsWith('/diagram-types')
+          ? { success: false as const, error: { status: 404, message: 'Not found' } }
+          : ok(page([{ id: 'nt', name: 'Node', ownerId: 'owner-1', attrs: null }]))
+      )
+      const editor = effectScope().run(() => useTypeEditor())!
+
+      await editor.loadAll()
+
+      expect(editor.diagramTypes.value).toEqual([])
+      expect(editor.nodeTypes.value).toHaveLength(1)
+    })
+
+    it('saveType создаёт тип диаграммы через /diagram-types с uniqueBy', async () => {
+      const editor = effectScope().run(() => useTypeEditor())!
+      editor.addType('diagram')
+      const item = editor.selectedType.value!
+      expect(item.kind).toBe('diagram')
+      item.name = 'Deployment'
+      item.parsedAttrs.customProperties = [requiredProp('product'), requiredProp('note', false)]
+      editor.setUniqueBy(item, ['product', 'note'])
+      expect(item.parsedAttrs.uniqueBy).toEqual(['product'])
+      vi.mocked(apiPost).mockResolvedValue(
+        ok({ id: 'dt-real', name: 'Deployment', ownerId: 'owner-1', attrs: '{}' })
+      )
+
+      await expect(editor.saveType(item)).resolves.toBe(true)
+
+      const [path, body] = vi.mocked(apiPost).mock.calls[0]!
+      expect(path).toBe('/diagram-types')
+      const attrs = JSON.parse((body as { attrs: string }).attrs)
+      expect(attrs.uniqueBy).toEqual(['product'])
+      expect(attrs.tags).toEqual([])
+      expect(attrs.customProperties.map((p: { name: string }) => p.name)).toEqual([
+        'product',
+        'note',
+      ])
+      expect(editor.diagramTypes.value[0]?.id).toBe('dt-real')
+    })
+
+    it('удаление свойства убирает его из uniqueBy, update и delete идут в /diagram-types', async () => {
+      const editor = effectScope().run(() => useTypeEditor())!
+      const item = existingType({
+        id: 'dt-1',
+        kind: 'diagram',
+        parsedAttrs: {
+          customProperties: [requiredProp('product'), requiredProp('environment')],
+          uniqueBy: ['product', 'environment'],
+        },
+      })
+      editor.diagramTypes.value = [item]
+      editor.selectType('dt-1')
+
+      editor.removeCustomProperty(item, 'p-environment')
+      expect(item.parsedAttrs.uniqueBy).toEqual(['product'])
+      expect(item._isDirty).toBe(true)
+
+      vi.mocked(apiPut).mockResolvedValue(
+        ok({ id: 'dt-1', name: 'Type', ownerId: 'owner-1', attrs: '{}' })
+      )
+      await editor.saveType(item)
+      expect(vi.mocked(apiPut).mock.calls[0]![0]).toBe('/diagram-types/dt-1')
+
+      vi.mocked(apiDelete).mockResolvedValue(ok(undefined))
+      await editor.deleteType(editor.diagramTypes.value[0]!)
+      expect(apiDelete).toHaveBeenCalledWith('/diagram-types/dt-1')
+      expect(editor.diagramTypes.value).toEqual([])
+    })
+
+    it('ограничения нотаций и типов элементов уходят в attrs типа диаграммы', async () => {
+      const editor = effectScope().run(() => useTypeEditor())!
+      const item = existingType({
+        id: 'dt-1',
+        kind: 'diagram',
+        parsedAttrs: { customProperties: [] },
+      })
+      editor.diagramTypes.value = [item]
+
+      editor.setDiagramTypeIdList(item, 'notationIds', ['n1', 'n1'])
+      editor.setDiagramTypeIdList(item, 'allowedNodeTypeIds', ['nt-node'])
+      expect(item._isDirty).toBe(true)
+
+      vi.mocked(apiPut).mockResolvedValue(
+        ok({ id: 'dt-1', name: 'Type', ownerId: 'owner-1', attrs: '{}' })
+      )
+      await editor.saveType(item)
+      const attrs = JSON.parse((vi.mocked(apiPut).mock.calls[0]![1] as { attrs: string }).attrs)
+      expect(attrs.notationIds).toEqual(['n1'])
+      expect(attrs.allowedNodeTypeIds).toEqual(['nt-node'])
+      expect('allowedLinkTypeIds' in attrs).toBe(false)
+    })
+
+    it('loadUsages для типа диаграммы ничего не запрашивает', async () => {
+      const editor = effectScope().run(() => useTypeEditor())!
+      await editor.loadUsages(existingType({ kind: 'diagram' }))
+      expect(apiGet).not.toHaveBeenCalled()
+      expect(editor.typeUsages.value).toEqual([])
+    })
+  })
 })

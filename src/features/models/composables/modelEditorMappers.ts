@@ -57,6 +57,7 @@ export const toEditorDiagram = (
   materializeEditorEntity({
     ...row,
     parsedAttrs: parseDiagramAttrs(row.attrs ?? null),
+    _savedDiagramTypeId: row.diagramTypeId ?? null,
     _attrsPending: options?.attrsPending ?? row.attrs == null,
   })
 

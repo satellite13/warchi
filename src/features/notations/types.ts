@@ -41,6 +41,14 @@ export interface TypeParsedAttrs {
   /** Скрыть элементы этого типа в дереве модели для ролей ниже админа (attrs.hideInTree). */
   hideInTree?: boolean
   customProperties?: CustomProperty[]
+  /** Только у типов диаграмм: имена обязательных свойств, уникальных в модели */
+  uniqueBy?: string[]
+  /** Только у типов диаграмм: attrs.tags */
+  tags?: string[]
+  /** Только у типов диаграмм: ограничения нотаций и типов элементов (пусто = без ограничения) */
+  notationIds?: string[]
+  allowedNodeTypeIds?: string[]
+  allowedLinkTypeIds?: string[]
   system?: boolean | { hiddenTreeRootType?: boolean }
   kind?: string
 }

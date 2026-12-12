@@ -425,10 +425,13 @@ export type ShareResourceType =
   'MODEL' | 'NOTATION' | 'NODE_TYPE' | 'LINK_TYPE' | 'NODE_SHAPE' | 'VALIDATION_SCRIPT'
 export type SharePermission = 'VIEW' | 'EDIT'
 
+export type ShareGranteeRole = 'architect' | 'editor' | 'reader' | 'viewer'
+
 export interface AccessShareRequest {
   resourceType: ShareResourceType
   resourceId: string
   granteeUserId?: string | null
+  granteeRoles?: ShareGranteeRole[] | null
   permission: SharePermission
 }
 
@@ -437,6 +440,7 @@ export interface AccessShareResponse {
   resourceType: ShareResourceType
   resourceId: string
   granteeUserId?: string | null
+  granteeRole?: ShareGranteeRole | null
   grantedByUserId: string
   permission: SharePermission
   createdAt?: string | null

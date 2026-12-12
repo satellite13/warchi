@@ -75,4 +75,43 @@ describe('useAccessShares', () => {
       permissionLabel: 'share.viewOnly',
     })
   })
+
+  it('shows a role share by its role name', async () => {
+    mockApiGet.mockImplementation((url: string) => {
+      if (url === '/access/shares/MODEL/model-1') {
+        return Promise.resolve({
+          success: true,
+          data: {
+            items: [
+              {
+                id: 'share-role',
+                resourceType: 'MODEL',
+                resourceId: 'model-1',
+                granteeUserId: null,
+                granteeRole: 'architect',
+                grantedByUserId: 'owner-1',
+                permission: 'VIEW',
+              },
+            ],
+            total: 1,
+            page: 0,
+            size: 1,
+          },
+        })
+      }
+      if (url === '/users/owner-1/public') {
+        return Promise.resolve({
+          success: true,
+          data: { id: 'owner-1', email: 'owner@example.com' },
+        })
+      }
+      return Promise.resolve({ success: false, error: { status: 404, message: 'Not found' } })
+    })
+
+    const { loadShares, shares } = useAccessShares()
+    await loadShares('MODEL', 'model-1')
+
+    expect(shares.value[0]?.granteeDisplayName).toBe('featureGrants.roles.architect')
+    expect(mockApiGet).not.toHaveBeenCalledWith('/users/null/public')
+  })
 })

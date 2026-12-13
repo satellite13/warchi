@@ -29,6 +29,17 @@ const props = defineProps<{
   showCreateFromVersionButton?: boolean;
   /** Префикс i18n для подписи кнопки дерева версий (например 'models' или 'notations'). */
   versionTreeI18nPrefix?: string;
+  /** Показывать кнопку избранного (модели). */
+  showFavorite?: boolean;
+  /** Модель (группа) сейчас в избранном. */
+  isFavorite?: boolean;
+  /** Показывать кнопку закрепления. Сама кнопка видна только при canPin. */
+  showPin?: boolean;
+  canPin?: boolean;
+  isPinned?: boolean;
+  pinnedLabel?: string;
+  pinTitle?: string;
+  unpinTitle?: string;
 }>();
 
 const emit = defineEmits<{
@@ -41,6 +52,8 @@ const emit = defineEmits<{
   "change-icon": [];
   "show-version-tree": [];
   "create-from-version": [];
+  "toggle-favorite": [];
+  "toggle-pin": [];
 }>();
 const { t, locale } = useI18n();
 
@@ -87,6 +100,44 @@ const formattedUpdatedAt = computed(() => {
         </div>
 
         <div class="model-card__actions" @click.stop>
+          <AppTooltip
+            v-if="canPin && pinTitle && unpinTitle"
+            :text="isPinned ? unpinTitle : pinTitle"
+            placement="bottom"
+          >
+            <button
+              type="button"
+              class="model-card__action"
+              :class="{ 'model-card__action--pinned-on': isPinned }"
+              :aria-label="isPinned ? unpinTitle : pinTitle"
+              :aria-pressed="isPinned ? 'true' : 'false'"
+              @click="emit('toggle-pin')"
+            >
+              <UiIcon
+                name="push_pin"
+                :alt="isPinned ? unpinTitle : pinTitle"
+              />
+            </button>
+          </AppTooltip>
+          <AppTooltip
+            v-if="showFavorite"
+            :text="isFavorite ? t('common.removeFromFavorites') : t('common.addToFavorites')"
+            placement="bottom"
+          >
+            <button
+              type="button"
+              class="model-card__action"
+              :class="{ 'model-card__action--favorite-on': isFavorite }"
+              :aria-label="isFavorite ? t('common.removeFromFavorites') : t('common.addToFavorites')"
+              :aria-pressed="isFavorite ? 'true' : 'false'"
+              @click="emit('toggle-favorite')"
+            >
+              <UiIcon
+                :name="isFavorite ? 'favorite_fill' : 'favorite_border'"
+                :alt="isFavorite ? t('common.removeFromFavorites') : t('common.addToFavorites')"
+              />
+            </button>
+          </AppTooltip>
           <AppTooltip
             v-if="canExport"
             :text="exportTitle || t('common.export')"
@@ -181,6 +232,10 @@ const formattedUpdatedAt = computed(() => {
           </AppTooltip>
         </div>
         <span class="model-card__updated">{{ t("common.updatedAt") }}: {{ formattedUpdatedAt }}</span>
+        <div v-if="showPin && isPinned && pinnedLabel" class="model-card__pinned-badge">
+          <UiIcon name="push_pin" :alt="pinnedLabel" />
+          <span>{{ pinnedLabel }}</span>
+        </div>
         <div v-if="accessLabel" class="model-card__access-badge">
           {{ accessLabel }}
         </div>
@@ -378,6 +433,44 @@ const formattedUpdatedAt = computed(() => {
 .model-card__action--danger:hover {
   background: color-mix(in srgb, var(--danger) 72%, #fff);
   border-color: rgba(255, 255, 255, 0.65);
+}
+
+.model-card__action--favorite-on {
+  background: rgba(255, 255, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.model-card__action--pinned-on {
+  background: rgba(255, 255, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.model-card__action--pinned-on :deep(.ui-icon) {
+  opacity: 1;
+}
+
+.model-card__pinned-badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.model-card__pinned-badge :deep(.ui-icon) {
+  width: 12px;
+  height: 12px;
+  opacity: 1;
+}
+
+.model-card__action--favorite-on :deep(.ui-icon) {
+  opacity: 1;
 }
 
 .model-card__action :deep(.ui-icon),

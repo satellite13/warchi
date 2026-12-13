@@ -60,4 +60,24 @@ describe('oefParser', () => {
     })
     expect(parsed.relationships[0]?.properties).toEqual({ Owner: 'Link Owner' })
   })
+
+  it('reads warchi:targetId from element properties', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m1">
+  <name>M</name>
+  <propertyDefinitions>
+    <propertyDefinition identifier="propid-1" type="string"><name>warchi:targetId</name></propertyDefinition>
+  </propertyDefinitions>
+  <elements>
+    <element identifier="el-a" xsi:type="BusinessService">
+      <name>A</name>
+      <properties><property propertyDefinitionRef="propid-1"><value>n-target</value></property></properties>
+    </element>
+  </elements>
+  <relationships />
+  <views><diagrams /></views>
+</model>`
+    const parsed = parseOefXml(xml)
+    expect(parsed.elements[0]?.properties).toEqual({ 'warchi:targetId': 'n-target' })
+  })
 })

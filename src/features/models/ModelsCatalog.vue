@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import type { ModelData } from "@/types/entities";
 import type { EntityListConfig } from "@/composables/useEntityList";
 import { useFeatureGrants } from "@/composables/useFeatureGrants";
+import { useAuth } from "@/composables/useAuth";
 import EntityCatalog from "@/components/catalog/EntityCatalog.vue";
 import { DEFAULT_ENTITY_ICONS } from "@/config/iconOptions";
 import {
@@ -23,6 +24,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const { hasGrant } = useFeatureGrants();
+const { isAdmin } = useAuth();
 const exportError = ref<string | null>(null);
 const actionStatusMessage = ref<string | null>(null);
 const packageInputRef = ref<HTMLInputElement | null>(null);
@@ -328,6 +330,9 @@ async function submitModelConflictRetry() {
     :can-delete="hasGrant('model.create')"
     :can-export="hasGrant('model.export')"
     :can-import-package="hasGrant('model.importPackage')"
+    :enable-favorites="true"
+    :enable-pins="true"
+    :can-pin="isAdmin"
     :action-error-message="exportError"
     :action-status-message="actionStatusMessage"
     :action-busy="isImporting"

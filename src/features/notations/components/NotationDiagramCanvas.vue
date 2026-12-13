@@ -31,7 +31,8 @@ const {
 } = useNotationDiagram({
   state: stateRef,
   selectedId: selectedIdRef,
-  onSelect: (id, kind) => emit("select", id, kind)
+  onSelect: (id, kind) => emit("select", id, kind),
+  getContainerEl: () => containerRef.value
 });
 
 const {

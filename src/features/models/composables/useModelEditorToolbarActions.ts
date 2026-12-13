@@ -50,6 +50,7 @@ export function useModelEditorToolbarActions(options: {
   openDiagramJson: () => void
   openValidationScriptsModal: () => void
   requestDiagramSwitch: (action: 'close' | 'switch', diagramId?: string) => void
+  closeDiagramWithoutSave: () => void
   router: Router
   rulersEnabled: Ref<boolean>
   saveWithValidation: () => Promise<boolean>
@@ -259,6 +260,10 @@ export function useModelEditorToolbarActions(options: {
         options.selectedInstanceIds.value = []
         options.selectedModelLinkId.value = null
         options.selectedEdgeInstanceId.value = null
+        break
+      case 'close-diagram-without-save':
+        if (!options.activeDiagram.value || !options.hasUnsavedChanges.value) break
+        options.closeDiagramWithoutSave()
         break
       case 'show-diagram-json':
         if (

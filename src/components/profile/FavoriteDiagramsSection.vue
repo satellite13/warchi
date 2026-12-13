@@ -108,7 +108,7 @@ onMounted(loadFavorites)
             </template>
           </span>
         </button>
-        <UiIcon name="favorite" class="favorites-panel__star" />
+        <UiIcon name="favorite_fill" class="favorites-panel__star" />
         <button
           type="button"
           class="favorites-panel__remove"

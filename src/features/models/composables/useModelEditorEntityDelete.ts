@@ -192,6 +192,12 @@ export function useModelEditorEntityDelete(options: {
     options.applyDiagramSelection(restoredTarget.id)
   }
 
+  const closeDiagramWithoutSave = () => {
+    pendingDiagramAction.value = 'close'
+    pendingDiagramSwitchId.value = null
+    void switchDiagramWithoutSave()
+  }
+
   const cancelLinkDelete = () => {
     pendingDeleteLinkId.value = null
     pendingDeleteEdgeInstanceId.value = null
@@ -471,6 +477,7 @@ export function useModelEditorEntityDelete(options: {
     cancelDiagramSwitch,
     requestDiagramSwitch,
     switchDiagramWithoutSave,
+    closeDiagramWithoutSave,
     shouldSkipDeleteHotkey,
     onDeleteKeydown,
   }

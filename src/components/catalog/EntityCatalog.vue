@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useAuth } from "../../composables/useAuth";
 import { useEntityList, type EntityListConfig } from "../../composables/useEntityList";
+import { useModelFavorites } from "../../composables/useModelFavorites";
+import { MAX_PINNED_MODELS, useModelPins } from "../../composables/useModelPins";
 import { getUserDisplayName } from "../../utils/userDisplay";
 import { resolveOwnerLabel } from "../../utils/resolveOwnerNames";
 import { canEditByAccessPermission, toAccessLabel } from "../../utils/accessPermission";
@@ -20,7 +22,19 @@ import ShareAccessModal from "../modals/ShareAccessModal.vue";
 import BaseModal from "../modals/BaseModal.vue";
 import IconPicker from "../forms/IconPicker.vue";
 import VersionTreeModal from "../modals/VersionTreeModal.vue";
+import ToggleSwitch from "../forms/ToggleSwitch.vue";
 import AppAlert from "@/components/ui/AppAlert.vue";
+
+const FAVORITES_ONLY_STORAGE_KEY = "warchi.models.favoritesOnly";
+
+function readFavoritesOnlyPref(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(FAVORITES_ONLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 const props = withDefaults(defineProps<{
   entityListConfig: EntityListConfig<VersionedEntity & { attrs?: string | null }>
@@ -50,8 +64,17 @@ const props = withDefaults(defineProps<{
   canRename?: boolean
   /** Разрешать удаление выбранной сущности (для моделей — грант model.create). */
   canDelete?: boolean
+  /** Избранные модели по имени + фильтр «только избранные». */
+  enableFavorites?: boolean
+  /** Закреплённые модели в начале списка. */
+  enablePins?: boolean
+  /** Кнопка закрепления. Бейдж виден всем, когда enablePins. */
+  canPin?: boolean
 }>(), {
   showSearch: true,
+  enableFavorites: false,
+  enablePins: false,
+  canPin: false,
   actionErrorMessage: undefined,
   actionStatusMessage: undefined,
 });
@@ -109,6 +132,110 @@ const {
   closeIconModal,
   submitIconChange
 } = useEntityList(props.entityListConfig);
+
+const {
+  isFavorite: isModelFavorite,
+  loadFavorites: loadModelFavorites,
+  toggleFavorite: toggleModelFavorite,
+} = useModelFavorites();
+
+const {
+  isPinned: isModelPinned,
+  pinIndex,
+  loadPinnedModels,
+  togglePin,
+} = useModelPins();
+
+const favoritesOnly = ref(props.enableFavorites ? readFavoritesOnlyPref() : false);
+
+watch(favoritesOnly, value => {
+  if (!props.enableFavorites || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FAVORITES_ONLY_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    /* ignore quota / private mode */
+  }
+});
+
+function withPinsFirst<G extends { name: string }>(items: G[]): G[] {
+  if (!props.enablePins) return items;
+  return [...items].sort((a, b) => pinRank(a) - pinRank(b));
+}
+
+function pinRank(group: { name: string }): number {
+  const index = pinIndex(group.name);
+  return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
+}
+
+const displayedItems = computed(() => {
+  const items = filteredItems.value;
+  if (props.enableFavorites && favoritesOnly.value) {
+    return withPinsFirst(items.filter(group => isModelFavorite(group.name)));
+  }
+  if (!props.enableFavorites && !props.enablePins) return items;
+  if (!props.enablePins) {
+    const favorites: typeof items = [];
+    const rest: typeof items = [];
+    for (const group of items) {
+      if (isModelFavorite(group.name)) favorites.push(group);
+      else rest.push(group);
+    }
+    return [...favorites, ...rest];
+  }
+  const pinned: typeof items = [];
+  const favorites: typeof items = [];
+  const rest: typeof items = [];
+  for (const group of items) {
+    if (isModelPinned(group.name)) pinned.push(group);
+    else if (props.enableFavorites && isModelFavorite(group.name)) favorites.push(group);
+    else rest.push(group);
+  }
+  return [...withPinsFirst(pinned), ...favorites, ...rest];
+});
+
+onMounted(() => {
+  if (props.enableFavorites) {
+    void loadModelFavorites();
+  }
+  if (props.enablePins) {
+    void loadPinnedModels();
+  }
+});
+
+async function handleToggleFavorite(group: {
+  name: string
+  versions: (VersionedEntity & { attrs?: string | null; sourceId?: string | null })[]
+}) {
+  const selected = getSelectedItem(group);
+  if (!selected) return;
+  await toggleModelFavorite(selected.id, group.name);
+}
+
+const pinError = ref<string | null>(null);
+
+async function handleTogglePin(group: {
+  name: string
+  versions: (VersionedEntity & { attrs?: string | null; sourceId?: string | null })[]
+}) {
+  if (!props.canPin) return;
+  pinError.value = null;
+  const result = await togglePin(group.name);
+  if (!result.ok && result.reason === "limit") {
+    pinError.value = t(`${props.i18nPrefix}.pinLimitReached`, { count: MAX_PINNED_MODELS });
+  } else if (!result.ok) {
+    pinError.value = t(`${props.i18nPrefix}.pinFailed`);
+  }
+}
+
+async function handleRenameSubmit() {
+  await renameItem();
+  if (props.enableFavorites && !renameError.value) {
+    await loadModelFavorites();
+  }
+  if (props.enablePins && !renameError.value) {
+    await loadPinnedModels();
+  }
+}
 
 function parseIconFromAttrs(attrs: string | null | undefined): string | undefined {
   if (attrs == null) return undefined;
@@ -294,22 +421,32 @@ function handleExport(group: {
             </button>
           </AppTooltip>
         </div>
-        <ListHeader
-          v-if="showSearch"
-          v-model="searchQuery"
-          class="catalog-toolbar__search"
-          :placeholder="t(`${i18nPrefix}.searchPlaceholder`)"
-          :count="itemCount"
-          :loading="isLoading || actionBusy"
-        />
+        <div class="catalog-toolbar__filters">
+          <ToggleSwitch
+            v-if="enableFavorites"
+            v-model="favoritesOnly"
+            class="catalog-toolbar__favorites-switch"
+          >
+            {{ t(`${i18nPrefix}.favoritesOnly`) }}
+          </ToggleSwitch>
+          <ListHeader
+            v-if="showSearch"
+            v-model="searchQuery"
+            class="catalog-toolbar__search"
+            :placeholder="t(`${i18nPrefix}.searchPlaceholder`)"
+            :count="enableFavorites ? undefined : itemCount"
+            :loading="isLoading || actionBusy"
+          />
+        </div>
       </div>
     </header>
 
     <div
-      v-if="actionErrorMessage || (actionStatusMessage && !actionBusy)"
+      v-if="actionErrorMessage || pinError || (actionStatusMessage && !actionBusy)"
       class="catalog-banners"
     >
       <AppAlert v-if="actionErrorMessage" type="error" :message="actionErrorMessage" />
+      <AppAlert v-if="pinError" type="error" :message="pinError" />
       <AppAlert
         v-if="actionStatusMessage && !actionBusy"
         type="info"
@@ -327,14 +464,14 @@ function handleExport(group: {
       <CardSkeleton v-else-if="isLoading" :count="4" />
       <AppAlert v-else-if="errorMessage" type="error" :message="errorMessage" />
       <EmptyState
-        v-else-if="filteredItems.length === 0"
+        v-else-if="displayedItems.length === 0"
         :title="t(`${i18nPrefix}.notFoundTitle`)"
         :description="t(`${i18nPrefix}.notFoundDescription`)"
-        :icon="searchQuery ? 'search' : icon"
+        :icon="searchQuery || favoritesOnly ? 'search' : icon"
       />
 
       <EntityCard
-        v-for="group in actionBusy ? [] : filteredItems"
+        v-for="group in actionBusy ? [] : displayedItems"
         :id="getSelectedItem(group)?.id || group.name"
         :key="group.name"
         :name="group.name"
@@ -353,6 +490,14 @@ function handleExport(group: {
         :show-version-tree-button="showVersionTree"
         :show-create-from-version-button="showCreateFromVersionButton"
         :version-tree-i18n-prefix="showVersionTree ? i18nPrefix : undefined"
+        :show-favorite="enableFavorites"
+        :is-favorite="enableFavorites && isModelFavorite(group.name)"
+        :show-pin="enablePins"
+        :can-pin="canPin"
+        :is-pinned="enablePins && isModelPinned(group.name)"
+        :pinned-label="t(`${i18nPrefix}.pinnedBadge`)"
+        :pin-title="t(`${i18nPrefix}.pin`)"
+        :unpin-title="t(`${i18nPrefix}.unpin`)"
         @click="getSelectedItem(group) && openEntity(getSelectedItem(group)!.id)"
         @delete="handleDelete(group)"
         @rename="handleRename(group)"
@@ -362,6 +507,8 @@ function handleExport(group: {
         @create-from-version="handleCreateFromSelectedVersion(group)"
         @version-change="handleVersionChange(group.name, $event)"
         @change-icon="getSelectedItem(group) && openIconModal(getSelectedItem(group)!)"
+        @toggle-favorite="handleToggleFavorite(group)"
+        @toggle-pin="handleTogglePin(group)"
       >
         <template v-if="!canChangeIcon" #icon>
           <UiIcon :name="icon" :alt="t(`${i18nPrefix}.entityName`)" />
@@ -408,7 +555,7 @@ function handleExport(group: {
       :error="renameError"
       :name-placeholder="t(`${i18nPrefix}.namePlaceholder`)"
       @close="closeRenameModal"
-      @submit="renameItem"
+      @submit="handleRenameSubmit"
       @update:name="renameName = $event"
     />
 
@@ -489,9 +636,24 @@ function handleExport(group: {
   flex-shrink: 0;
 }
 
-.catalog-toolbar__search {
+.catalog-toolbar__filters {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
   flex: 1;
   min-width: 220px;
+  flex-wrap: wrap;
+}
+
+.catalog-toolbar__favorites-switch {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.catalog-toolbar__search {
+  flex: 1;
+  min-width: 180px;
   display: flex;
   justify-content: flex-end;
 }

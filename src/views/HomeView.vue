@@ -429,7 +429,7 @@ const releaseNotes = computed(() => {
 
             <section class="section">
               <div class="section__header">
-                <UiIcon name="favorite" class="section__icon" />
+                <UiIcon name="favorite_fill" class="section__icon" />
                 <h2 class="section__title">{{ t("home.sectionFavorites") }}</h2>
               </div>
               <div v-if="isFavoritesLoading" class="skeleton-list">

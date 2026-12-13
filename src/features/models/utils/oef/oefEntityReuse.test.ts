@@ -279,3 +279,69 @@ describe('resolveOefEntityMatches', () => {
     expect(result.nodes.e1).toEqual({ action: 'update', id: 'n-alpha' })
   })
 })
+
+describe('warchi:targetId forced reuse', () => {
+  it('forces a node merge into the exporter target id even when reuse is disabled', () => {
+    const forcedDraft: ImportDraft = {
+      ...draft,
+      nodes: [
+        { ...draft.nodes[0]!, properties: { 'warchi:targetId': 'n-target' } },
+        draft.nodes[1]!,
+      ],
+    }
+    const result = resolveOefEntityMatches({
+      draft: forcedDraft,
+      mapping,
+      notationId: 'n1',
+      existingNodes: [node({ id: 'n-target', name: 'Alpha', nodeTypeId: 'nt-svc' })],
+      existingLinks: [],
+      existingDiagrams: [],
+      settings: createDefaultOefReuseSettings(),
+    })
+    expect(result.nodes.e1).toEqual({ action: 'reuse', id: 'n-target' })
+    expect(result.warnings.some(w => w.code === 'nodeAutoMergedFromDecision')).toBe(true)
+  })
+
+  it('falls back to create when the warchi:targetId target node does not exist', () => {
+    const forcedDraft: ImportDraft = {
+      ...draft,
+      nodes: [
+        { ...draft.nodes[0]!, properties: { 'warchi:targetId': 'n-missing' } },
+        draft.nodes[1]!,
+      ],
+    }
+    const result = resolveOefEntityMatches({
+      draft: forcedDraft,
+      mapping,
+      notationId: 'n1',
+      existingNodes: [node({ id: 'n-some', name: 'Alpha', nodeTypeId: 'nt-svc' })],
+      existingLinks: [],
+      existingDiagrams: [],
+      settings: createDefaultOefReuseSettings(),
+    })
+    expect(result.nodes.e1?.action).toBe('create')
+  })
+
+  it('forces a link merge into the exporter target id when reuse is disabled', () => {
+    const forcedDraft: ImportDraft = {
+      ...draft,
+      links: [{ ...draft.links[0]!, properties: { 'warchi:targetId': 'l-target' } }],
+    }
+    const result = resolveOefEntityMatches({
+      draft: forcedDraft,
+      mapping,
+      notationId: 'n1',
+      existingNodes: [
+        node({ id: 'n-alpha', name: 'Alpha', nodeTypeId: 'nt-svc' }),
+        node({ id: 'n-beta', name: 'Beta', nodeTypeId: 'nt-proc' }),
+      ],
+      existingLinks: [
+        link({ id: 'l-target', sourceId: 'n-alpha', targetId: 'n-beta', linkTypeId: 'lt-serving' }),
+      ],
+      existingDiagrams: [],
+      settings: createDefaultOefReuseSettings(),
+    })
+    expect(result.links.r1).toEqual({ action: 'reuse', id: 'l-target' })
+    expect(result.warnings.some(w => w.code === 'linkAutoMergedFromDecision')).toBe(true)
+  })
+})

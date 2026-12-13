@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import UnsavedBadge from "@/components/UnsavedBadge.vue"
 import DiagramEditorHeaderShell from "@/components/layout/DiagramEditorHeaderShell.vue"
 import IconToolbar, {
   type ToolbarButton,
@@ -35,6 +34,7 @@ const props = withDefaults(
     hideToolbar?: boolean
     diagramName?: string
     diagramVersion?: string
+    diagramTypeBadge?: string | null
     notationName?: string
     notationId?: string
     notationVersion?: string
@@ -88,6 +88,7 @@ const props = withDefaults(
     hideToolbar: false,
     diagramName: '',
     diagramVersion: '',
+    diagramTypeBadge: null,
     notationName: '',
     notationId: '',
     notationVersion: '',
@@ -274,7 +275,10 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
         },
       ]
     : []),
-  ...(hasGrant('model.exportDiagramImage') || hasGrant('model.importOef') || hasGrant('model.export')
+  ...(props.hasActiveDiagram ||
+  hasGrant('model.exportDiagramImage') ||
+  hasGrant('model.importOef') ||
+  hasGrant('model.export')
     ? [
         {
           icon: 'ios_share',
@@ -288,6 +292,12 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
             (!(hasGrant('model.importOef') && props.canEditModel) || props.toolbarLocked) &&
             !hasGrant('model.export'),
           dropdown: [
+            {
+              icon: 'link',
+              label: t('models.copyDiagramLink'),
+              event: 'copy-diagram-link',
+              disabled: !props.hasActiveDiagram || !props.modelId,
+            },
             ...(hasGrant('model.exportDiagramImage')
               ? [
                   {
@@ -334,13 +344,6 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
       ]
     : []),
   { icon: 'separator', event: 'sep-close', separator: true },
-  {
-    icon: 'link',
-    event: 'copy-diagram-link',
-    title: t('models.copyDiagramLink'),
-    disabled: !props.hasActiveDiagram || !props.modelId,
-  },
-  // DGTW-4060: кнопка close-diagram удалена по макету (закрытие диаграммы — из дерева).
   ...(!props.isDiagramReadOnly
     ? [
         {
@@ -350,6 +353,18 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           badge: props.hasUnsavedChanges,
           variant: (props.hasUnsavedChanges ? 'primary' : 'default') as 'primary' | 'default',
           disabled: !props.canSave || !props.hasUnsavedChanges,
+        },
+      ]
+    : []),
+  // Закрытие чистой диаграммы — из дерева. При несохранённых правках крестик
+  // стоит справа от «Сохранить изменения».
+  ...(!props.isDiagramReadOnly && props.hasActiveDiagram && props.hasUnsavedChanges
+    ? [
+        {
+          icon: 'close',
+          event: 'close-diagram-without-save',
+          title: t('toolbar.closeDiagramWithoutSave'),
+          disabled: props.toolbarLocked,
         },
       ]
     : []),
@@ -586,7 +601,6 @@ function spectatorInitials(name: string): string {
           <UiIcon name="fact_check" />
         </button>
       </AppTooltip>
-      <UnsavedBadge v-if="hasUnsavedChanges" tooltip-key="toolbar.unsavedChangesHint" />
       <AppTooltip v-if="canShare" :text="t('toolbar.shareAccess')" placement="bottom">
         <button type="button" class="deh-icon-btn" @click="emit('share')">
           <UiIcon name="share" />
@@ -655,7 +669,7 @@ function spectatorInitials(name: string): string {
                   />
                   <UiIcon
                     v-else-if="isFavorite(d.id)"
-                    name="favorite"
+                    name="favorite_fill"
                     class="version-switch__item-fav"
                   />
                   <span>{{ d.version }}</span>
@@ -694,6 +708,12 @@ function spectatorInitials(name: string): string {
         <template v-else-if="diagramVersion">
           <span class="model-header__version" :title="diagramName">{{ diagramVersion }}</span>
         </template>
+        <span
+          v-if="diagramTypeBadge"
+          class="model-header__type-badge"
+          data-testid="diagram-type-badge"
+          :title="diagramTypeBadge"
+        >{{ diagramTypeBadge }}</span>
       </template>
       <template v-if="notationName">
         <span class="model-header__info-label">{{ t('toolbar.notationLabel') }}:</span>
@@ -1308,6 +1328,18 @@ function spectatorInitials(name: string): string {
   width: 13px;
   height: 13px;
   flex-shrink: 0;
+}
+
+.model-header__type-badge {
+  max-width: 260px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-strong);
+  padding: 2px 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-header__version {

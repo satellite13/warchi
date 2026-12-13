@@ -113,6 +113,29 @@ describe('AppTooltip', () => {
     expect(bubble()).toBeNull()
   })
 
+  it('hides immediately on click so reorder/move of the trigger cannot leave a stuck bubble', async () => {
+    mountTooltip({ text: 'Add to favorites', showDelay: 10 })
+    await wrapper!.trigger('mouseenter')
+    vi.advanceTimersByTime(10)
+    await wrapper!.vm.$nextTick()
+    expect(bubble()).not.toBeNull()
+    await wrapper!.trigger('click')
+    await wrapper!.vm.$nextTick()
+    expect(bubble()).toBeNull()
+  })
+
+  it('removes the teleported bubble on unmount', async () => {
+    mountTooltip({ text: 'Hint', showDelay: 10 })
+    await wrapper!.trigger('mouseenter')
+    vi.advanceTimersByTime(10)
+    await wrapper!.vm.$nextTick()
+    expect(bubble()).not.toBeNull()
+    wrapper!.unmount()
+    wrapper = undefined
+    await Promise.resolve()
+    expect(bubble()).toBeNull()
+  })
+
   it('uses requested placement modifier class', async () => {
     mountTooltip({ text: 'Hint', placement: 'bottom', showDelay: 10 })
     await wrapper!.trigger('mouseenter')

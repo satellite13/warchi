@@ -3,27 +3,43 @@ import { useI18n } from 'vue-i18n'
 import type { SharePermission } from '@/types/api'
 import type { UserInfo } from '@/types/entities'
 
-defineProps<{
-  shareWithAllUsers: boolean
-  userSearchEmail: string
-  selectedPermission: SharePermission
-  selectedUser: UserInfo | null
-  searchResults: UserInfo[]
-  searchPerformed: boolean
-  searchError: string | null
-  errorMessage?: string | null
-  disabled?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    shareWithAllUsers: boolean
+    userSearchEmail: string
+    selectedPermission: SharePermission
+    selectedUser: UserInfo | null
+    selectedRoles?: string[]
+    availableRoles?: string[]
+    searchResults: UserInfo[]
+    searchPerformed: boolean
+    searchError: string | null
+    errorMessage?: string | null
+    disabled?: boolean
+  }>(),
+  {
+    selectedRoles: () => [],
+    availableRoles: () => [],
+  }
+)
 
 const emit = defineEmits<{
   'update:shareWithAllUsers': [value: boolean]
   'update:userSearchEmail': [value: string]
   'update:selectedPermission': [value: SharePermission]
+  'update:selectedRoles': [value: string[]]
   search: []
   selectUser: [user: UserInfo]
 }>()
 
 const { t } = useI18n()
+
+const toggleRole = (role: string) => {
+  const next = props.selectedRoles.includes(role)
+    ? props.selectedRoles.filter(r => r !== role)
+    : [...props.selectedRoles, role]
+  emit('update:selectedRoles', next)
+}
 </script>
 
 <template>
@@ -61,6 +77,20 @@ const { t } = useI18n()
           >
             {{ t('common.find') }}
           </button>
+        </div>
+      </label>
+      <label v-if="availableRoles.length" class="share-grant__field">
+        <span>{{ t('share.roles') }}</span>
+        <div class="share-grant__permission-group">
+          <label v-for="role in availableRoles" :key="role" class="share-grant__permission-option">
+            <input
+              type="checkbox"
+              :checked="selectedRoles.includes(role)"
+              :disabled="disabled || shareWithAllUsers"
+              @change="toggleRole(role)"
+            />
+            <span>{{ t(`featureGrants.roles.${role}`) }}</span>
+          </label>
         </div>
       </label>
       <label class="share-grant__field">

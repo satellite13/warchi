@@ -67,6 +67,8 @@ export function useNodeStyleState() {
   const lineStyle = ref<'solid' | 'dashed'>('solid')
   const lineDashPattern = ref('8,4')
   const labelTemplate = ref('')
+  const tooltipTemplate = ref('')
+  const labelOverflow = ref<'grow' | 'hide'>('grow')
   const showLabel = ref(true)
   const labelColor = ref('#333333')
   const labelOpacity = ref(1)
@@ -213,6 +215,8 @@ export function useNodeStyleState() {
         : 'center'
     labelGap.value = currentDiagramStyle?.labelGap ?? node.labelGap ?? 4
     labelTemplate.value = currentDiagramStyle?.labelTemplate ?? ''
+    tooltipTemplate.value = currentDiagramStyle?.tooltipTemplate ?? ''
+    labelOverflow.value = currentDiagramStyle?.labelOverflow === 'hide' ? 'hide' : 'grow'
     showLabel.value = currentDiagramStyle?.showLabel !== false
     compositeContentJson.value = currentDiagramStyle?.compositeContent
       ? JSON.stringify(currentDiagramStyle.compositeContent, null, 2)
@@ -290,6 +294,8 @@ export function useNodeStyleState() {
       ...(labelPlacement.value !== 'center' ? { labelGap: labelGap.value } : {}),
       showLabel: showLabel.value,
       ...(labelTemplate.value ? { labelTemplate: labelTemplate.value } : {}),
+      ...(tooltipTemplate.value ? { tooltipTemplate: tooltipTemplate.value } : {}),
+      ...(labelOverflow.value === 'hide' ? { labelOverflow: 'hide' as const } : {}),
       ...(nodeShape.value === 'composite' && compositeContent ? { compositeContent } : {}),
       ...(nodeShape.value === 'composite' && stylePropertyBindings
         ? { stylePropertyBindings }
@@ -369,6 +375,8 @@ export function useNodeStyleState() {
     lineStyle,
     lineDashPattern,
     labelTemplate,
+    tooltipTemplate,
+    labelOverflow,
     showLabel,
     labelColor,
     labelOpacity,

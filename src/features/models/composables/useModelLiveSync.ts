@@ -92,6 +92,8 @@ export type UseModelLiveSyncOptions = {
   preserveOpenDiagramCanvasInstances?: Ref<boolean>
   /** Все сообщения по topic модели с совпадающим modelId (включая diagram_live и т.д.) */
   onModelTopicBroadcast?: (msg: Record<string, unknown>) => void
+  onTopicConnection?: (connected: boolean) => void
+  receiveOwnModelChanges?: Ref<boolean>
   /** Модель удалена / недоступна (404/403) — остановить sync и показать ошибку в редакторе */
   onModelUnavailable?: (status: number) => void
   /** Test/config override; production defaults to VITE_MODEL_LIVE_SYNC_MODE. */
@@ -457,7 +459,7 @@ export function useModelLiveSync(options: UseModelLiveSyncOptions): void {
               return
             }
             const self = options.currentUserId?.value
-            if (self && parsed.actorUserId === self) {
+            if (self && parsed.actorUserId === self && !options.receiveOwnModelChanges?.value) {
               return
             }
             const eid = parsed.eventId
@@ -486,10 +488,12 @@ export function useModelLiveSync(options: UseModelLiveSyncOptions): void {
             /* ignore malformed */
           }
         })
+        options.onTopicConnection?.(true)
         pullRemoteSnapshot({ ignoreSavingGuard: true, reason: 'ws_revision_changed' })
       },
       onDisconnect: () => {
         if (stompClient !== client) return
+        options.onTopicConnection?.(false)
         wsConnected = false
         if (authActive && options.enabled.value && !isHaltedForCurrentModel()) {
           startFallbackPoll()
@@ -497,6 +501,7 @@ export function useModelLiveSync(options: UseModelLiveSyncOptions): void {
       },
       onStompError: () => {
         if (stompClient !== client) return
+        options.onTopicConnection?.(false)
         wsConnected = false
         if (authActive && options.enabled.value && !isHaltedForCurrentModel()) {
           startFallbackPoll()
@@ -504,6 +509,7 @@ export function useModelLiveSync(options: UseModelLiveSyncOptions): void {
       },
       onWebSocketClose: () => {
         if (stompClient !== client) return
+        options.onTopicConnection?.(false)
         wsConnected = false
         runAsyncSafely(() => ensureWsAuthCookieFresh())
         if (authActive && options.enabled.value && !isHaltedForCurrentModel()) {

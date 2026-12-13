@@ -795,6 +795,114 @@ const boundNodeCatalog = {
   relationRules: [],
 }
 
+describe('useModelEditor draft recovery', () => {
+  const node = { ...shellWithBoundNode().state.nodes[0]!, _isDirty: true, updatedAt: 'v2' }
+  const remote = {
+    generation: 'g',
+    revision: 2,
+    status: 'active',
+    updatedAt: null,
+    changes: { 'node:root-child': { ...node, name: 'remote' } },
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    const shell = shellWithBoundNode()
+    shell.state.nodes[0]!.updatedAt = 'v2'
+    loadModelEditorShellMock.mockResolvedValue({
+      ...shell,
+      model: { ...shell.model, canEdit: true },
+    })
+    loadModelEditorCatalogMock.mockResolvedValue(boundNodeCatalog)
+    apiGetMock.mockImplementation(async (path: string) => ({
+      success: true,
+      data: path.endsWith('/my-draft') ? remote : { content: [] },
+    }))
+  })
+
+  it('distinguishes the outdated object from the other variant of the same key', async () => {
+    localStorage.setItem(
+      'warchi:draft:v2:owner-1:model-1:other',
+      JSON.stringify({
+        base: { generation: 'g', revision: 1 },
+        savedAt: 5,
+        removeKeys: [],
+        changes: { 'node:root-child': { ...node, name: 'local', updatedAt: 'v1' } },
+      })
+    )
+    const scope = effectScope()
+    try {
+      const editor = scope.run(() => useModelEditor(() => 'owner-1'))!
+      await editor.loadModel()
+      expect(editor.pendingDraftChanges.value).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'local', modelConflict: true, staleBase: true }),
+          expect.objectContaining({ name: 'remote', modelConflict: false, conflict: true }),
+        ])
+      )
+    } finally {
+      scope.stop()
+      localStorage.clear()
+    }
+  })
+
+  it('cannot restore an unloaded object before its version check completes', async () => {
+    let finish!: (value: unknown) => void
+    const pending = new Promise(resolve => {
+      finish = resolve
+    })
+    apiGetMock.mockImplementation(async (path: string) => {
+      if (path === '/nodes/missing') return pending
+      const changes = { 'node:missing': { ...node, id: 'missing' } }
+      return {
+        success: true,
+        data: path.endsWith('/my-draft') ? { ...remote, changes } : { content: [] },
+      }
+    })
+    const scope = effectScope()
+    try {
+      const editor = scope.run(() => useModelEditor(() => 'owner-1'))!
+      await editor.loadModel()
+      const change = editor.pendingDraftChanges.value[0]!
+      await editor.restoreDraftChange(change)
+      expect(editor.state.value.nodes.some(n => n.id === 'missing')).toBe(false)
+      expect(change).toMatchObject({ checking: true })
+      finish({ success: false, error: { status: 404 } })
+      await vi.waitFor(() =>
+        expect(editor.pendingDraftChanges.value[0]).toMatchObject({
+          checking: false,
+          modelConflict: true,
+        })
+      )
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('keeps deferred server rows on exit but deletes a remote-only draft on explicit rejection', async () => {
+    const scope = effectScope()
+    try {
+      const editor = scope.run(() => useModelEditor(() => 'owner-1'))!
+      await editor.loadModel()
+      editor.dismissDraftPrompt()
+      editor.forgetModelDraft()
+      expect(apiDeleteMock).not.toHaveBeenCalled()
+      await editor.loadModel()
+      apiDeleteMock.mockResolvedValueOnce({
+        success: true,
+        data: { ...remote, status: 'deleted', generation: 'new', changes: {} },
+      })
+      editor.discardDraftChange(editor.pendingDraftChanges.value[0]!)
+      editor.forgetModelDraft()
+      expect(apiDeleteMock).toHaveBeenCalledWith(
+        '/models/model-1/my-draft?generation=g&baseRevision=2'
+      )
+    } finally {
+      scope.stop()
+    }
+  })
+})
+
 describe('useModelEditor defaults and unsaved delta', () => {
   beforeEach(() => {
     vi.clearAllMocks()

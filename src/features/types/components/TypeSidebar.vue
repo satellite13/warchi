@@ -13,6 +13,7 @@ const props = withDefaults(
   defineProps<{
     nodeTypes: TypeItem[]
     linkTypes: TypeItem[]
+    diagramTypes?: TypeItem[]
     currentUserId: string | null
     selectedTypeId: string | null
     isLoading: boolean
@@ -20,12 +21,12 @@ const props = withDefaults(
     checkedIds: Set<string>
     canCreate?: boolean
   }>(),
-  { canCreate: true },
+  { canCreate: true, diagramTypes: () => [] },
 )
 
 const emit = defineEmits<{
   selectType: [id: string]
-  addType: [kind: 'node' | 'link']
+  addType: [kind: 'node' | 'link' | 'diagram']
   toggleSelectionMode: []
   toggleCheck: [id: string]
   batchShare: []
@@ -54,7 +55,18 @@ const filteredLinkTypes = computed(() => {
   return sortTypes(filtered)
 })
 
-const totalCount = computed(() => props.nodeTypes.length + props.linkTypes.length)
+const filteredDiagramTypes = computed(() => {
+  const query = typeSearchQuery.value.trim().toLowerCase()
+  const source = props.diagramTypes
+  const filtered = !query
+    ? source
+    : source.filter(item => item.name.toLowerCase().includes(query))
+  return sortTypes(filtered)
+})
+
+const totalCount = computed(
+  () => props.nodeTypes.length + props.linkTypes.length + props.diagramTypes.length
+)
 const checkedCount = computed(() => props.checkedIds.size)
 
 function isCheckable(item: TypeItem): boolean {
@@ -64,7 +76,9 @@ function isCheckable(item: TypeItem): boolean {
 function handleItemClick(id: string) {
   if (props.selectionMode) {
     const item =
-      props.nodeTypes.find(item => item.id === id) ?? props.linkTypes.find(item => item.id === id)
+      props.nodeTypes.find(item => item.id === id) ??
+      props.linkTypes.find(item => item.id === id) ??
+      props.diagramTypes.find(item => item.id === id)
     if (item && isCheckable(item)) {
       emit('toggleCheck', id)
     }
@@ -75,6 +89,7 @@ function handleItemClick(id: string) {
 
 const nodeTypesExpanded = ref(true)
 const linkTypesExpanded = ref(true)
+const diagramTypesExpanded = ref(true)
 </script>
 
 <template>
@@ -112,6 +127,15 @@ const linkTypesExpanded = ref(true)
         @click="emit('addType', 'link')"
       >
         <UiIcon :name="DEFAULT_ENTITY_ICONS.link" />
+      </button>
+      <button
+        v-if="!selectionMode && canCreate"
+        type="button"
+        class="btn--icon"
+        :title="t('diagramTypes.add')"
+        @click="emit('addType', 'diagram')"
+      >
+        <UiIcon name="dashboard" />
       </button>
     </template>
 
@@ -181,6 +205,44 @@ const linkTypesExpanded = ref(true)
           :checked="selectionMode && checkedIds.has(typeItem.id)"
           :show-checkbox="selectionMode"
           :checkbox-disabled="!isCheckable(typeItem)"
+          :badge="
+            !typeItem._isNew ? toAccessLabel(typeItem.accessPermission, locale) || '' : ''
+          "
+          :is-new="!!typeItem._isNew"
+          :new-label="t('common.new')"
+          :animation-index="idx"
+          @click="handleItemClick(typeItem.id)"
+        />
+      </ul>
+    </CollapsibleSection>
+
+    <CollapsibleSection
+      class="type-sidebar__section"
+      :title="t('diagramTypes.groupTitle')"
+      :open="diagramTypesExpanded"
+      variant="panel"
+      @toggle="diagramTypesExpanded = !diagramTypesExpanded"
+    >
+      <template #header-extra>
+        <span v-if="diagramTypes.length > 0" class="type-sidebar__section-count">{{
+          diagramTypes.length
+        }}</span>
+      </template>
+      <div v-if="diagramTypes.length === 0" class="ess-empty">{{ t('types.noTypes') }}</div>
+      <div v-else-if="filteredDiagramTypes.length === 0" class="ess-empty">
+        {{ t('common.nothingFound') }}
+      </div>
+      <ul v-else class="type-sidebar__items">
+        <SidebarListItem
+          v-for="(typeItem, idx) in filteredDiagramTypes"
+          :key="typeItem.id"
+          :title="typeItem.name || t('common.unnamed')"
+          icon-id=""
+          icon="dashboard"
+          :active="!selectionMode && selectedTypeId === typeItem.id"
+          :checked="false"
+          :show-checkbox="selectionMode"
+          :checkbox-disabled="true"
           :badge="
             !typeItem._isNew ? toAccessLabel(typeItem.accessPermission, locale) || '' : ''
           "

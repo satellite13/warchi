@@ -339,6 +339,8 @@ function emitStyle() {
     labelPlacement: labelPlacement.value,
     ...(labelPlacement.value !== 'center' ? { labelGap: labelGap.value } : {}),
     labelTemplate: props.currentDiagramStyle?.labelTemplate,
+    tooltipTemplate: props.currentDiagramStyle?.tooltipTemplate,
+    labelOverflow: props.currentDiagramStyle?.labelOverflow,
     showLabel: props.currentDiagramStyle?.showLabel,
     // Preserve icon fields from original style
     iconName: props.currentDiagramStyle?.iconName,

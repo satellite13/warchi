@@ -1,5 +1,5 @@
-/** Matches arepos BatchNodeCreate/BatchDiagramCreate @Size(max = 255) on name. */
-export const OEF_ENTITY_NAME_MAX_LENGTH = 255
+/** Matches arepos BatchNodeCreate/BatchDiagramCreate @Size(max = 1024) on name. */
+export const OEF_ENTITY_NAME_MAX_LENGTH = 1024
 
 export function truncateOefEntityName(
   name: string,

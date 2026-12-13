@@ -11,6 +11,12 @@ export type LinkRelationBinding = {
   relationId: string
 }
 
+/**
+ * Неизвестные ключи верхнего уровня attrs (пишут MCP, скрипты, будущие версии фронта).
+ * Разбор их не трогает, сериализация отправляет как есть, чтобы сохранение из UI их не стирало.
+ */
+export type UnknownAttrKeys = { [key: string]: unknown }
+
 export type OefNodeAttrs = {
   /** Folder/element properties carried from the OEF exporter extension (e.g. plugin folder markers). */
   properties: Record<string, string>
@@ -20,7 +26,7 @@ export type OefNodeAttrs = {
   syncedAt?: string
 }
 
-export type ModelNodeAttrs = {
+export type ModelNodeAttrs = UnknownAttrKeys & {
   treeOrder: number
   notationComponents: Record<string, NodeComponentBinding>
   componentProperties: Record<string, Record<string, Record<string, unknown>>>
@@ -36,7 +42,7 @@ export type ModelNodeAttrs = {
   system?: Record<string, unknown>
 }
 
-export type ModelLinkAttrs = {
+export type ModelLinkAttrs = UnknownAttrKeys & {
   notationRelations: Record<string, LinkRelationBinding>
   relationProperties: Record<string, Record<string, Record<string, unknown>>>
   /** Значения кастомных свойств типа связи (общие для модели, не зависят от диаграммы) */
@@ -95,7 +101,7 @@ export type DiagramEdgeInstance = {
   attrs?: DiagramEdgeInstanceAttrs
 }
 
-export type DiagramAttrs = {
+export type DiagramAttrs = UnknownAttrKeys & {
   instances: {
     nodes: DiagramNodeInstance[]
     edges: DiagramEdgeInstance[]
@@ -104,6 +110,44 @@ export type DiagramAttrs = {
   documentFileId?: string
   /** OEF identity: entityId = id представления из exchange XML. */
   oef?: OefNodeAttrs
+  /** Значения свойств типа диаграммы */
+  typeProperties?: Record<string, unknown>
+}
+
+export const KNOWN_NODE_ATTR_KEYS: ReadonlySet<string> = new Set([
+  'treeOrder',
+  'notationComponents',
+  'componentProperties',
+  'typeProperties',
+  'documentFileId',
+  'oef',
+  'dpc',
+  'system',
+  'deploymentUnit',
+])
+
+export const KNOWN_LINK_ATTR_KEYS: ReadonlySet<string> = new Set([
+  'notationRelations',
+  'relationProperties',
+  'typeProperties',
+  'oef',
+  'dpc',
+])
+
+export const KNOWN_DIAGRAM_ATTR_KEYS: ReadonlySet<string> = new Set([
+  'instances',
+  'documentFileId',
+  'oef',
+  'typeProperties',
+])
+
+const pickUnknownKeys = (data: JsonObject, known: ReadonlySet<string>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(data)) {
+    if (known.has(key) || value === undefined) continue
+    out[key] = value !== null && typeof value === 'object' ? cloneJson(value) : value
+  }
+  return out
 }
 
 export { createId } from '@/utils/createId'
@@ -241,6 +285,7 @@ export const parseNodeAttrs = (raw: string | null | undefined): ModelNodeAttrs =
       ? Math.trunc(rawTreeOrder)
       : 0
   const result: ModelNodeAttrs = {
+    ...pickUnknownKeys(data, KNOWN_NODE_ATTR_KEYS),
     treeOrder,
     notationComponents: toNodeBindings(data.notationComponents),
     componentProperties: toScopedMap(data.componentProperties),
@@ -260,6 +305,10 @@ export const parseNodeAttrs = (raw: string | null | undefined): ModelNodeAttrs =
   const system = toClonedRecord(data.system)
   if (Object.keys(system).length > 0) {
     result.system = system
+  }
+  // deploymentUnit не разбирается здесь, но и не теряется
+  if (data.deploymentUnit !== undefined) {
+    result.deploymentUnit = cloneJson(data.deploymentUnit)
   }
   return result
 }
@@ -292,6 +341,7 @@ const parseOefAttrs = (value: unknown): OefNodeAttrs | undefined => {
 export const parseLinkAttrs = (raw: string | null | undefined): ModelLinkAttrs => {
   const data = parseJson(raw)
   const result: ModelLinkAttrs = {
+    ...pickUnknownKeys(data, KNOWN_LINK_ATTR_KEYS),
     notationRelations: toLinkBindings(data.notationRelations),
     relationProperties: toScopedMap(data.relationProperties),
     typeProperties: toClonedRecord(data.typeProperties),
@@ -311,6 +361,7 @@ export const parseDiagramAttrs = (raw: string | null | undefined): DiagramAttrs 
   const data = parseJson(raw)
   const instances = toRecord(data.instances)
   const result: DiagramAttrs = {
+    ...pickUnknownKeys(data, KNOWN_DIAGRAM_ATTR_KEYS),
     instances: {
       nodes: toDiagramNodes(instances.nodes),
       edges: toDiagramEdges(instances.edges),
@@ -323,6 +374,10 @@ export const parseDiagramAttrs = (raw: string | null | undefined): DiagramAttrs 
   if (oef) {
     result.oef = oef
   }
+  const typeProperties = toClonedRecord(data.typeProperties)
+  if (Object.keys(typeProperties).length > 0) {
+    result.typeProperties = typeProperties
+  }
   return result
 }
 
@@ -330,7 +385,13 @@ export const serializeNodeAttrs = (attrs: ModelNodeAttrs): string => JSON.string
 
 export const serializeLinkAttrs = (attrs: ModelLinkAttrs): string => JSON.stringify(attrs)
 
-export const serializeDiagramAttrs = (attrs: DiagramAttrs): string => JSON.stringify(attrs)
+export const serializeDiagramAttrs = (attrs: DiagramAttrs): string => {
+  const { typeProperties, ...rest } = attrs
+  if (typeProperties && Object.keys(typeProperties).length > 0) {
+    return JSON.stringify({ ...rest, typeProperties })
+  }
+  return JSON.stringify(rest)
+}
 
 export const resolveComponentByNodeType = (
   components: ComponentResponse[],

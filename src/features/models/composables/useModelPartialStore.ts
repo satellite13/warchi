@@ -168,6 +168,7 @@ export function useModelPartialStore(state: Ref<ModelEditorState>) {
     const existing = inFlight.get(scopeKey)
     if (existing) return existing.promise
     if (!modelId) return Promise.resolve()
+    if (scope.kind === 'node' && scope.nodeId.startsWith('id_')) return Promise.resolve()
 
     const requestedModelId = modelId
     const session =

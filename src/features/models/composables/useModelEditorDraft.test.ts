@@ -103,6 +103,14 @@ describe('useModelEditorDraft', () => {
     expect(loaded!.diagrams[0]!.parsedAttrs.instances.nodes).toHaveLength(1)
   })
 
+  it('freezes only touched rows and omits unrelated loaded objects', () => {
+    const source = state()
+    source.nodes.push(node({ id: 'not-touched' }))
+    const snap = createModelEditorDraftSnapshot(source, model)
+    source.nodes[0]!.name = 'after request'
+    expect(snap.nodes.map(n => n.name)).toEqual(['Node'])
+  })
+
   it('is not readable for a different model id', () => {
     saveModelEditorDraft(MODEL_ID, createModelEditorDraftSnapshot(state(), model))
     expect(loadModelEditorDraft('other-model')).toBeNull()

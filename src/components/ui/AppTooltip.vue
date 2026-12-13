@@ -164,6 +164,12 @@ function onFocusout() {
   if (visible.value) hide()
 }
 
+/** Clicking the trigger (favorites, etc.) often moves the DOM — hide so the bubble cannot stick in body. */
+function onClick() {
+  clearTimers()
+  hide()
+}
+
 watch(
   () => props.text,
   () => {
@@ -173,7 +179,7 @@ watch(
 
 onBeforeUnmount(() => {
   clearTimers()
-  detachListeners()
+  hide()
   if (pendingFrame) cancelAnimationFrame(pendingFrame)
 })
 </script>
@@ -186,6 +192,7 @@ onBeforeUnmount(() => {
     @mouseleave="scheduleHide"
     @focusin="onFocusin"
     @focusout="onFocusout"
+    @click.capture="onClick"
   >
     <slot />
     <Teleport to="body">

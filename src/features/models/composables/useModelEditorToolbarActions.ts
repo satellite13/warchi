@@ -17,6 +17,8 @@ export function useModelEditorToolbarActions(options: {
   activeDiagram: ComputedRef<EditorDiagram | null>
   alignEnabled: Ref<boolean>
   attachToOutlineEnabled: Ref<boolean>
+  edgeEditPointsEnabled?: Ref<boolean>
+  floatingStyleEnabled?: Ref<boolean>
   autoLinkInGroups: Ref<boolean>
   canInspectDiagramJson: ComputedRef<boolean>
   checkPermission: (input: {
@@ -49,6 +51,7 @@ export function useModelEditorToolbarActions(options: {
   openDiagramJson: () => void
   openValidationScriptsModal: () => void
   requestDiagramSwitch: (action: 'close' | 'switch', diagramId?: string) => void
+  closeDiagramWithoutSave: () => void
   router: Router
   rulersEnabled: Ref<boolean>
   saveWithValidation: () => Promise<boolean>
@@ -169,6 +172,18 @@ export function useModelEditorToolbarActions(options: {
         options.attachToOutlineEnabled.value = !options.attachToOutlineEnabled.value
         break
       }
+      case 'toggle-floating-style': {
+        if (options.floatingStyleEnabled) {
+          options.floatingStyleEnabled.value = !options.floatingStyleEnabled.value
+        }
+        break
+      }
+      case 'toggle-edge-edit-points': {
+        if (options.edgeEditPointsEnabled) {
+          options.edgeEditPointsEnabled.value = !options.edgeEditPointsEnabled.value
+        }
+        break
+      }
       case 'toggle-auto-link-in-groups': {
         options.autoLinkInGroups.value = !options.autoLinkInGroups.value
         break
@@ -252,6 +267,10 @@ export function useModelEditorToolbarActions(options: {
         options.selectedInstanceIds.value = []
         options.selectedModelLinkId.value = null
         options.selectedEdgeInstanceId.value = null
+        break
+      case 'close-diagram-without-save':
+        if (!options.activeDiagram.value || !options.hasUnsavedChanges.value) break
+        options.closeDiagramWithoutSave()
         break
       case 'show-diagram-json':
         if (

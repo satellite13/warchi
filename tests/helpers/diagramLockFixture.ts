@@ -7,6 +7,8 @@ export type DiagramLockFixture = {
   modelName: string
   notationId: string
   notationName: string
+  nodeTypeId: string
+  linkTypeId: string
   diagramId: string
   diagramName: string
   owner: E2eUser
@@ -16,12 +18,13 @@ type EntityId = { id: string }
 
 /**
  * Creates a shared model + empty diagram via API (cookie session from `ownerPage`).
- * Grants EDIT share to `collabUserId` so a second browser can open the same editor.
+ * Both test accounts need editor roles. The model share determines the viewer's access.
  */
 export async function createSharedDiagramFixture(
   ownerPage: Page,
   owner: E2eUser,
-  collabUserId: string
+  collabUserId: string,
+  permission: 'EDIT' | 'VIEW' = 'EDIT'
 ): Promise<DiagramLockFixture> {
   const csrf = await csrfFromPage(ownerPage)
   const stamp = Date.now()
@@ -41,6 +44,16 @@ export async function createSharedDiagramFixture(
   if (!notation.ok || !notation.data?.id) {
     throw new Error(`Create notation failed: ${notation.status} ${notation.raw}`)
   }
+  async function typeId(kind: 'node' | 'link') {
+    const result = await apiJson<EntityId>(ownerPage.request, 'POST', `/${kind}-types`, {
+      csrf,
+      data: { name: `Lock ${kind} ${stamp}`, version: '1.0.0', ownerId: owner.id, attrs: null },
+    })
+    if (!result.ok || !result.data?.id) throw new Error(`Create ${kind} type: ${result.raw}`)
+    return result.data.id
+  }
+  const nodeTypeId = await typeId('node')
+  const linkTypeId = await typeId('link')
 
   const model = await apiJson<EntityId>(ownerPage.request, 'POST', '/models', {
     csrf,
@@ -77,7 +90,7 @@ export async function createSharedDiagramFixture(
       resourceType: 'MODEL',
       resourceId: model.data.id,
       granteeUserId: collabUserId,
-      permission: 'EDIT',
+      permission,
     },
   })
   if (!share.ok) {
@@ -85,6 +98,8 @@ export async function createSharedDiagramFixture(
   }
 
   return {
+    nodeTypeId,
+    linkTypeId,
     modelId: model.data.id,
     modelName,
     notationId: notation.data.id,
@@ -104,17 +119,17 @@ export async function cleanupDiagramLockFixture(
   await apiJson(ownerPage.request, 'DELETE', `/diagrams/${fixture.diagramId}`, { csrf })
   await apiJson(ownerPage.request, 'DELETE', `/models/${fixture.modelId}`, { csrf })
   await apiJson(ownerPage.request, 'DELETE', `/notations/${fixture.notationId}`, { csrf })
+  await apiJson(ownerPage.request, 'DELETE', `/node-types/${fixture.nodeTypeId}`, { csrf })
+  await apiJson(ownerPage.request, 'DELETE', `/link-types/${fixture.linkTypeId}`, { csrf })
 }
 
 export async function openModelEditor(page: Page, modelId: string): Promise<void> {
   await page.goto(`/models/${modelId}`)
-  await page.locator('.model-header').waitFor({ state: 'visible', timeout: 20000 })
+  await page.locator('.diagram-row').first().waitFor({ state: 'visible', timeout: 20000 })
 }
 
 /**
- * Playwright focuses one page at a time; the product releases locks on `visibilitychange=hidden`.
- * Pin visibility and ignore release requests so the holder keeps the lock while the second
- * context opens the same diagram.
+ * Keep the holder's background timers active when Playwright focuses another page.
  */
 export async function holdDiagramLockAcrossBlur(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -128,18 +143,11 @@ export async function holdDiagramLockAcrossBlur(page: Page): Promise<void> {
     })
     document.addEventListener(
       'visibilitychange',
-      (event) => {
+      event => {
         event.stopImmediatePropagation()
       },
       true
     )
-  })
-  await page.route('**/api/v1/diagram-locks/*/release', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: '{}',
-    })
   })
 }
 
@@ -147,10 +155,8 @@ export async function openDiagramByName(page: Page, diagramName: string): Promis
   const row = page.locator('.diagram-row').filter({ hasText: diagramName })
   await row.waitFor({ state: 'visible', timeout: 15000 })
   await row.locator('.diagram-row__select').dblclick()
-  await row.locator('.diagram-row--active').waitFor({
-    state: 'visible',
-    timeout: 15000,
-  })
+  await expect(row).toHaveClass(/diagram-row--active/, { timeout: 15000 })
+  await page.locator('.diagram-canvas').waitFor({ state: 'visible' })
 }
 
 export async function expectOwnLockPip(page: Page, diagramName: string): Promise<void> {

@@ -100,6 +100,37 @@ describe('useDiagramEditLock', () => {
     expect(lock.isBlockedByOther.value).toBe(false)
   })
 
+  it('keeps the lock if closing is cancelled; pagehide releases exactly its generation', async () => {
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      success: true,
+      data: { diagramId: 'diagram-1', isLocked: true, lockEpoch: 'e1' },
+    })
+    const { lock, selectedDiagramId, wrapper } = mountLock()
+    selectedDiagramId.value = 'diagram-1'
+    await flushPromises()
+    const send = vi.fn().mockResolvedValue({})
+    vi.stubGlobal('fetch', send)
+    try {
+      window.dispatchEvent(new Event('beforeunload'))
+      expect(send).not.toHaveBeenCalled()
+      expect(lock.isLockHeld.value).toBe(true)
+      window.dispatchEvent(new Event('pagehide'))
+      expect(send).toHaveBeenCalledWith(
+        expect.stringContaining('/release'),
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            'X-Lock-Epoch': 'e1',
+            'X-Editor-Session-Id': expect.any(String),
+          }),
+        })
+      )
+      expect(lock.isLockHeld.value).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('marks the selected diagram as blocked when another user holds the lock', async () => {
     vi.mocked(apiPost).mockResolvedValue({
       success: true,
@@ -201,6 +232,31 @@ describe('useDiagramEditLock', () => {
     expect(lock.isLockHeld.value).toBe(true)
     expect(lock.lockLost.value).toBe(false)
     expect(apiPost).toHaveBeenCalledWith('/diagram-locks/diagram-1/acquire', {})
+  })
+
+  it('treats a real HTTP 409 on return as a foreign lease, not a network failure', async () => {
+    const { lock, selectedDiagramId, wrapper } = mountLock()
+    selectedDiagramId.value = 'diagram-1'
+    await flushPromises()
+    const other = {
+      diagramId: 'diagram-1',
+      isLocked: true,
+      lockedByUserId: 'other',
+      lockedByDisplay: 'Other',
+      lockEpoch: 'epoch-b',
+      reason: 'LOCKED_BY_OTHER',
+    }
+    vi.mocked(apiGet).mockResolvedValue({ success: true, data: { items: [other] } })
+    vi.mocked(apiPost).mockResolvedValue({
+      success: false,
+      error: { status: 409, message: 'locked', details: other },
+    })
+    await lock.fetchLocksList()
+    await flushPromises()
+    expect(lock.isBlockedByOther.value).toBe(true)
+    expect(lock.lockLost.value).toBe(false)
+    expect(lock.isLockHeld.value).toBe(false)
+    wrapper.unmount()
   })
 
   it('becomes blocked and keeps lockLost false when another user took the lock', async () => {

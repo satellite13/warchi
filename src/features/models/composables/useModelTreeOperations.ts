@@ -8,6 +8,11 @@ import type { EditorNode, ModelEditorState, TreeParentScope } from '../types'
 import { applyDefaultsToEditorNode } from '../utils/syncDefaultsOnLoad'
 import { parseTypeAttrs } from '@/domain/attrs/notationAttrs'
 import { type DiagramNameVersionConflict } from './useModelBatchSave'
+import {
+  isTreeFolderAlive,
+  rowEditSeq,
+  type ModelTreeHistory,
+} from './useModelTreeHistory'
 
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string
 
@@ -26,6 +31,7 @@ export function useModelTreeOperations(options: {
   reconcileMaterializedRows?: (affectedScopes?: readonly TreeParentScope[] | 'all') => void
   /** Resource ACL EDIT/OWNER/ADMIN */
   canEdit?: Ref<boolean> | ComputedRef<boolean>
+  treeHistory?: ModelTreeHistory
 }) {
   const { hasGrant } = useFeatureGrants()
   const { currentUser, isAdmin } = useAuth()
@@ -747,8 +753,42 @@ export function useModelTreeOperations(options: {
         }
       }
     }
-    diagram.nodeId = resolvedNodeId
-    options.markDiagramDirty(diagram.id)
+    const previousNodeId = diagram.nodeId ?? null
+    const wasDirty = diagram._isDirty
+    const canvas = options.treeHistory?.snapshotCanvas()
+    const loadedAtOp = new Set(
+      [previousNodeId, resolvedNodeId].filter(
+        (id): id is string => !!id && options.state.value.nodes.some(node => node.id === id)
+      )
+    )
+    const folderAlive = (nodeId: string | null): boolean =>
+      isTreeFolderAlive(options.state.value.nodes, nodeId, !!nodeId && loadedAtOp.has(nodeId))
+    const applyMove = (nodeId: string | null): void => {
+      const row = options.state.value.diagrams.find(item => item.id === diagramId)
+      if (!row) return
+      row.nodeId = nodeId
+      options.markDiagramDirty(diagramId)
+    }
+    applyMove(resolvedNodeId)
+    let afterMoveSeq = rowEditSeq(diagramId)
+    options.treeHistory?.push(
+      {
+        undo: () => {
+          const row = options.state.value.diagrams.find(item => item.id === diagramId)
+          if (!row || !folderAlive(previousNodeId)) return false
+          const editedSince = rowEditSeq(diagramId) !== afterMoveSeq
+          row.nodeId = previousNodeId
+          if (!editedSince) row._isDirty = wasDirty
+          else options.markDiagramDirty(diagramId)
+        },
+        redo: () => {
+          if (!folderAlive(resolvedNodeId)) return false
+          applyMove(resolvedNodeId)
+          afterMoveSeq = rowEditSeq(diagramId)
+        },
+      },
+      canvas
+    )
     options.ensureDiagramAttrsLoaded?.(diagram.id)
   }
 

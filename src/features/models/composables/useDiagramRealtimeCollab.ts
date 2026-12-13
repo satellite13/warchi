@@ -1,16 +1,18 @@
 import type { DiagramRenderer } from '@ngroznykh/papirus'
-import { nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { apiDelete, apiPost } from '@/composables/useApi'
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { apiDelete, apiGet, apiPost } from '@/composables/useApi'
 import type { ModelEditorState } from '../types'
-import { applyDiagramLiveMessage, createLiveSnapshotBuffer } from '../utils/applyDiagramLiveMessage'
 import {
-  LIVE_CHUNK_MAX_BYTES,
-  chunkLiveEnvelope,
-  diffDiagramInstances,
-  isEmptyLivePatch,
-  type DiagramInstances,
-  type DiagramLiveEnvelope,
-  type DiagramLivePatch,
+  applyDiagramLiveMessage,
+  applyLiveFrame,
+  createLiveSnapshotBuffer,
+} from '../utils/applyDiagramLiveMessage'
+import {
+  liveFrames,
+  projectLiveScene,
+  type LiveScene,
+  type LiveSnapshot,
+  type LiveFrame,
 } from '../utils/diagramLivePayload'
 
 const POINTER_MIN_MS = 100
@@ -59,22 +61,17 @@ export function useDiagramRealtimeCollab(options: {
   isLockHolder: Ref<boolean>
   /** Редактирование canvas заблокировано чужим lock */
   isSpectator: Ref<boolean>
+  lockEpoch?: Ref<string | null>
+  serverRevision?: Ref<number | undefined>
+  /** A fresh poll can report zero twice, even if the intervening publication was lost. */
+  serverLease?: Ref<unknown>
+  ready?: Ref<boolean>
+  hasChanges?: Ref<boolean>
   /** После потери своего lock не принимать чужой эфир, пока пользователь не перезагрузит холст */
   preserveLocalCanvasAfterLockLoss?: Ref<boolean>
   /** События комментариев (`type: 'diagram_comment'`) из того же топика модели */
   onDiagramCommentEvent?: (msg: Record<string, unknown>) => void
-}): {
-  remoteEditorPointer: Ref<RemoteEditorPointer | null>
-  diagramSpectators: Ref<DiagramSpectatorEntry[]>
-  liveCanvasEpoch: Ref<number>
-  gestureDepth: Ref<number>
-  onLiveCollaborationGesture: (phase: 'block' | 'unblock') => void
-  scheduleDebouncedLivePush: () => void
-  flushLivePushNow: () => void
-  handleModelTopicBroadcast: (msg: Record<string, unknown>) => void
-  onCanvasMouseMoveForPointer: (clientX: number, clientY: number) => void
-  onCanvasMouseLeaveForPointer: () => void
-} {
+}) {
   const remoteEditorPointer = ref<RemoteEditorPointer | null>(null)
   const diagramSpectators = ref<DiagramSpectatorEntry[]>([])
   const liveCanvasEpoch = ref(0)
@@ -83,13 +80,36 @@ export function useDiagramRealtimeCollab(options: {
   let liveDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let pointerLastSent = 0
   let spectatePingTimer: ReturnType<typeof setInterval> | null = null
+  let spectateRetry: ReturnType<typeof setTimeout> | null = null
   let lastSpectateDiagramId: string | null = null
-  let lastSentInstances: DiagramInstances | null = null
+  const liveScene = shallowRef<LiveScene | null>(null)
+  const liveStatus = ref<'' | 'watching' | 'reconnecting' | 'ended' | 'unavailable'>('')
+  let lastSent: LiveScene | null = null
+  let session = 0
+  let posting = false
+  let queued = false
+  let reading = false
+  let wanted = 0
+  let disposed = false
+  let retry: ReturnType<typeof setTimeout> | null = null
+  let endNotice: ReturnType<typeof setTimeout> | null = null
   let liveSeq = 0
   const incomingSnapshotBuffer = createLiveSnapshotBuffer()
 
   const resetLivePushState = (): void => {
-    lastSentInstances = null
+    session++
+    clearLiveDebounce()
+    if (retry) clearTimeout(retry)
+    if (endNotice) clearTimeout(endNotice)
+    retry = null
+    lastSent = null
+    liveScene.value = null
+    liveStatus.value = ''
+    remoteEditorPointer.value = null
+    diagramSpectators.value = []
+    posting = queued = reading = false
+    gestureDepth.value = 0
+    wanted = 0
     liveSeq = 0
     incomingSnapshotBuffer.seq = null
     incomingSnapshotBuffer.chunks.clear()
@@ -105,6 +125,8 @@ export function useDiagramRealtimeCollab(options: {
   }
 
   const clearSpectatePing = (): void => {
+    if (spectateRetry) clearTimeout(spectateRetry)
+    spectateRetry = null
     if (spectatePingTimer !== null) {
       clearInterval(spectatePingTimer)
       spectatePingTimer = null
@@ -118,57 +140,84 @@ export function useDiagramRealtimeCollab(options: {
 
   async function spectateStart(diagramId: string): Promise<void> {
     clearSpectatePing()
+    const scope = session
     const res = await apiPost(`/diagram-locks/${diagramId}/spectate`, {})
+    if (scope !== session || disposed) return
     if (res.success) {
       spectatePingTimer = setInterval(() => {
         void apiPost(`/diagram-locks/${diagramId}/spectate/ping`, {})
       }, SPECTATE_PING_MS)
+    } else if (res.error.status !== 403) {
+      spectateRetry = setTimeout(() => void spectateStart(diagramId), 3000)
     }
   }
 
   watch(
-    () => [options.isSpectator.value, options.selectedDiagramId.value] as const,
-    async ([spectator, diagramId]) => {
+    () =>
+      [
+        options.isSpectator.value,
+        options.selectedDiagramId.value,
+        options.isLockHolder.value,
+        options.preserveLocalCanvasAfterLockLoss?.value,
+      ] as const,
+    ([spectator, diagramId, holder, preserve], prior) => {
+      const sameSeat = prior?.[1] === diagramId && prior?.[2] === holder && prior?.[0] === spectator
+      if (!sameSeat) {
+        resetLivePushState()
+        clearSpectatePing()
+      }
       if (lastSpectateDiagramId && (lastSpectateDiagramId !== diagramId || !spectator)) {
-        await spectateLeave(lastSpectateDiagramId)
+        void spectateLeave(lastSpectateDiagramId)
         lastSpectateDiagramId = null
       }
-      if (spectator && diagramId) {
-        await spectateStart(diagramId)
+      if (spectator && diagramId && !preserve) {
         lastSpectateDiagramId = diagramId
+        if (!sameSeat) void spectateStart(diagramId)
+        if (options.lockEpoch?.value) void readSnapshot()
+      } else if (prior?.[0] && prior[1] === diagramId && !preserve && !spectator) {
+        liveStatus.value = 'ended'
+        endNotice = setTimeout(() => {
+          if (liveStatus.value === 'ended') liveStatus.value = ''
+        }, 3000)
+      }
+      if (holder) {
+        liveSeq = options.serverRevision?.value ?? 0
+        if (options.hasChanges?.value) scheduleDebouncedLivePush()
       }
     },
-    { flush: 'post', immediate: true }
+    { immediate: true }
   )
 
   watch(
-    () => options.isLockHolder.value,
-    holder => {
-      if (!holder) {
-        diagramSpectators.value = []
-        resetLivePushState()
+    () => options.lockEpoch?.value,
+    epoch => {
+      if (
+        epoch &&
+        options.isSpectator.value &&
+        !options.preserveLocalCanvasAfterLockLoss?.value
+      ) {
+        void readSnapshot()
       }
     }
   )
-
   watch(
-    () => options.selectedDiagramId.value,
-    () => {
-      resetLivePushState()
+    () => [options.serverRevision?.value, options.serverLease?.value] as const,
+    ([revision]) => {
+      if (revision == null || revision === liveSeq) return
+      if (options.isSpectator.value) void readSnapshot(revision)
+      else if (options.isLockHolder.value && !posting && lastSent) void readSnapshot()
     }
   )
-
   watch(
-    () => options.isSpectator.value,
-    spec => {
-      if (!spec) {
-        remoteEditorPointer.value = null
-      }
+    () => options.ready?.value,
+    ready => {
+      if (ready && options.hasChanges?.value) scheduleDebouncedLivePush()
     }
   )
 
   onBeforeUnmount(() => {
-    clearLiveDebounce()
+    disposed = true
+    resetLivePushState()
     clearSpectatePing()
     if (lastSpectateDiagramId) {
       void spectateLeave(lastSpectateDiagramId)
@@ -182,65 +231,125 @@ export function useDiagramRealtimeCollab(options: {
     return options.state.value.diagrams.find(d => d.id === id && !d._isDeleted) ?? null
   }
 
-  async function postLiveChunks(
-    kind: 'patch' | 'snapshot-chunk',
-    payload: DiagramLivePatch | DiagramInstances
-  ): Promise<void> {
-    const diagram = getOpenDiagramRow()
-    if (!diagram) return
-    liveSeq += 1
-    const seq = liveSeq
-    const envelope: DiagramLiveEnvelope =
-      kind === 'patch'
-        ? { v: 1, kind: 'patch', seq, ...(payload as DiagramLivePatch) }
-        : {
-            v: 1,
-            kind: 'snapshot-chunk',
-            seq,
-            upsertNodes: (payload as DiagramInstances).nodes,
-            upsertEdges: (payload as DiagramInstances).edges,
-            removeNodeIds: [],
-            removeEdgeIds: [],
-          }
-    const chunks = chunkLiveEnvelope(envelope, LIVE_CHUNK_MAX_BYTES)
-    for (const chunk of chunks) {
-      const result = await apiPost(`/diagram-locks/${diagram.id}/live`, chunk)
-      if (!result.success) {
+  function onConnection(connected: boolean) {
+    if (!connected) {
+      if (options.isSpectator.value) liveStatus.value = 'reconnecting'
+      remoteEditorPointer.value = null
+    } else if (options.isSpectator.value) void readSnapshot()
+    else if (options.isLockHolder.value && (lastSent || options.hasChanges?.value))
+      void readSnapshot()
+  }
+
+  async function readSnapshot(minRevision = 0) {
+    const id = options.selectedDiagramId.value
+    const epoch = options.lockEpoch?.value
+    if (!id || !epoch || disposed || options.preserveLocalCanvasAfterLockLoss?.value) return
+    wanted = Math.max(wanted, minRevision)
+    if (reading) return
+    reading = true
+    const scope = session
+    const atStart = liveSeq
+    const response = await apiGet<LiveSnapshot>(`/diagram-locks/${id}/live`)
+    if (scope !== session || disposed) return
+    reading = false
+    if (!response.success) {
+      if ([401, 403, 404].includes(response.error.status)) {
+        liveScene.value = null
+        remoteEditorPointer.value = null
+        liveStatus.value = 'unavailable'
         return
       }
+      liveStatus.value = 'reconnecting'
+      if (retry) clearTimeout(retry)
+      retry = setTimeout(() => void readSnapshot(), 3000)
+      return
     }
-    lastSentInstances = JSON.parse(
-      JSON.stringify(diagram.parsedAttrs.instances)
-    ) as DiagramInstances
+    const data = response.data
+    if (data.lockEpoch !== epoch || options.lockEpoch?.value !== epoch) return
+    if (options.isLockHolder.value) {
+      if (!posting && atStart === liveSeq && (data.revision !== liveSeq || !lastSent)) {
+        liveSeq = data.revision
+        lastSent = null
+        scheduleDebouncedLivePush()
+      }
+      return
+    }
+    if (!options.isSpectator.value) return
+    if (
+      data.revision >= liveSeq ||
+      (atStart === liveSeq && (!data.snapshot || liveStatus.value === 'reconnecting'))
+    ) {
+      liveScene.value = data.snapshot
+      liveSeq = data.revision
+      liveCanvasEpoch.value++
+      liveStatus.value = data.snapshot ? 'watching' : ''
+    }
+    if (wanted > liveSeq) {
+      if (retry) clearTimeout(retry)
+      retry = setTimeout(() => void readSnapshot(), 500)
+    }
+    wanted = 0
+  }
+
+  async function publish() {
+    const diagram = getOpenDiagramRow()
+    if (!diagram || diagram._isNew || diagram._attrsPending || options.ready?.value === false)
+      return
+    if (!lastSent && options.hasChanges?.value === false && liveSeq === 0) return
+    const scope = session
+    posting = true
+    try {
+      const snapshot = projectLiveScene(options.state.value, diagram)
+      const frames = liveFrames(lastSent, snapshot, liveSeq)
+      if (!frames.length) return
+      for (const frame of frames) {
+        const result = await apiPost(`/diagram-locks/${diagram.id}/live`, frame)
+        if (scope !== session || !options.isLockHolder.value || disposed) return
+        if (!result.success) {
+          const code = result.error.status
+          if (code === 409) {
+            lastSent = null
+            posting = false
+            void readSnapshot()
+          } else if ([400, 401, 403, 413].includes(code)) liveStatus.value = 'unavailable'
+          else {
+            liveStatus.value = code === 503 ? 'unavailable' : 'reconnecting'
+            if (retry) clearTimeout(retry)
+            retry = setTimeout(flushLivePushNow, 3000)
+          }
+          return
+        }
+      }
+      lastSent = snapshot
+      liveSeq++
+      liveStatus.value = ''
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      liveStatus.value = 'unavailable'
+    } finally {
+      if (scope === session) {
+        posting = false
+        if (queued) {
+          queued = false
+          flushLivePushNow()
+        }
+      }
+    }
   }
 
   function flushLivePushNow(): void {
-    if (!options.isLockHolder.value) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    const diagram = getOpenDiagramRow()
-    if (!diagram) return
-    if (!hasSpectators()) return
-    const current = diagram.parsedAttrs.instances
-    const previous = lastSentInstances ?? { nodes: [], edges: [] }
-    const patch = diffDiagramInstances(previous, current)
-    if (isEmptyLivePatch(patch)) return
-    void postLiveChunks('patch', patch)
-  }
-
-  function flushSnapshotNow(): void {
-    if (!options.isLockHolder.value) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    const diagram = getOpenDiagramRow()
-    if (!diagram) return
-    if (!hasSpectators()) return
-    void postLiveChunks('snapshot-chunk', diagram.parsedAttrs.instances)
+    if (disposed || !options.isLockHolder.value || gestureDepth.value > 0) return
+    if (posting) {
+      queued = true
+      return
+    }
+    void publish()
   }
 
   function scheduleDebouncedLivePush(): void {
     if (!options.isLockHolder.value) return
     if (gestureDepth.value > 0) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    clearLiveDebounce()
+    if (liveDebounceTimer !== null || disposed) return
     liveDebounceTimer = setTimeout(() => {
       liveDebounceTimer = null
       flushLivePushNow()
@@ -277,7 +386,12 @@ export function useDiagramRealtimeCollab(options: {
       }
       if (!diagramId || diagramId !== options.selectedDiagramId.value) return
       const actor = typeof msg.actorUserId === 'string' ? msg.actorUserId : null
-      if (self && actor === self) return
+      if (
+        options.lockEpoch?.value
+          ? msg.lockEpoch !== options.lockEpoch.value
+          : self && actor === self
+      )
+        return
       const visible = msg.visible !== false
       const wx = Number(msg.worldX)
       const wy = Number(msg.worldY)
@@ -290,7 +404,7 @@ export function useDiagramRealtimeCollab(options: {
       if (!options.isSpectator.value) return
       if (!diagramId || diagramId !== options.selectedDiagramId.value) return
       const actor = typeof msg.actorUserId === 'string' ? msg.actorUserId : null
-      if (self && actor === self) return
+      if (!options.lockEpoch?.value && self && actor === self) return
       if (options.preserveLocalCanvasAfterLockLoss?.value) return
       let inst = msg.instances
       if (typeof inst === 'string') {
@@ -300,42 +414,43 @@ export function useDiagramRealtimeCollab(options: {
           return
         }
       }
-      const diagrams = options.state.value.diagrams
-      const idx = diagrams.findIndex(d => d.id === diagramId && !d._isDeleted)
-      if (idx < 0) return
-      const row = diagrams[idx]!
-      if (row._isNew || row._isDeleted) return
-      const nextInstances = applyDiagramLiveMessage(
-        row.parsedAttrs.instances,
-        inst,
-        incomingSnapshotBuffer
-      )
-      if (!nextInstances) return
-      const nextEpoch = (row._liveCanvasEpoch ?? 0) + 1
-      const nextDiagrams = [...diagrams]
-      nextDiagrams[idx] = {
-        ...row,
-        parsedAttrs: {
-          ...row.parsedAttrs,
-          instances: structuredClone(nextInstances),
-        },
-        _liveCanvasEpoch: nextEpoch,
+      const row = getOpenDiagramRow()
+      if (!row || row._isNew || !isRecord(inst)) return
+      const epoch = options.lockEpoch?.value
+      if (epoch && inst.lockEpoch !== epoch) return
+      if (inst.v === 2) {
+        const frame = inst as LiveFrame
+        if (!epoch || frame.seq <= liveSeq) return
+        const scene =
+          frame.baseRevision === liveSeq && frame.seq === liveSeq + 1
+            ? applyLiveFrame(liveScene.value, frame)
+            : null
+        if (!scene) {
+          void readSnapshot(frame.seq)
+          return
+        }
+        liveScene.value = scene
+        liveSeq = frame.seq
+      } else {
+        const base = liveScene.value ?? projectLiveScene(options.state.value, row)
+        const instances = applyDiagramLiveMessage(base, inst, incomingSnapshotBuffer)
+        if (!instances) return
+        liveScene.value = { ...base, ...instances }
       }
-      options.state.value.diagrams = nextDiagrams
-      liveCanvasEpoch.value = nextEpoch
+      liveCanvasEpoch.value++
+      liveStatus.value = 'watching'
       return
     }
 
     if (type === 'diagram_spectators') {
       if (!options.isLockHolder.value) return
       if (!diagramId || diagramId !== options.selectedDiagramId.value) return
+      if (options.lockEpoch?.value && msg.lockEpoch !== options.lockEpoch.value) return
       const previousIds = new Set(diagramSpectators.value.map(viewer => viewer.userId))
       const nextViewers = parseSpectators(msg.viewers)
       const hasNewcomer = nextViewers.some(viewer => !previousIds.has(viewer.userId))
       diagramSpectators.value = nextViewers
-      if (hasNewcomer) {
-        flushSnapshotNow()
-      }
+      if (hasNewcomer && !lastSent && !posting) flushLivePushNow()
     }
   }
 
@@ -370,6 +485,9 @@ export function useDiagramRealtimeCollab(options: {
   }
 
   return {
+    liveScene,
+    liveStatus,
+    onConnection,
     remoteEditorPointer,
     diagramSpectators,
     liveCanvasEpoch,

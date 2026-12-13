@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mockElementWidth } from '@/test/mockElementWidth'
 import ModelEditorHeader from './ModelEditorHeader.vue'
 
 vi.mock('vue-i18n', () => ({
@@ -172,9 +173,9 @@ describe('ModelEditorHeader export menu', () => {
     expect(exportMenuBtn(wrapper)!.attributes('disabled')).toBeUndefined()
   })
 
-  it('renders no export menu without any of its grants', () => {
+  it('renders no export menu without any of its grants and without an active diagram', () => {
     grantState.grants = new Set<string>()
-    const wrapper = mountHeader({})
+    const wrapper = mountHeader({ hasActiveDiagram: false })
     expect(exportMenuBtn(wrapper)).toBeUndefined()
   })
 
@@ -184,9 +185,9 @@ describe('ModelEditorHeader export menu', () => {
     expect(exportMenuBtn(wrapper)!.attributes('disabled')).toBeDefined()
   })
 
-  it('renders ios_share icon with exactly 5 items in mockup order', () => {
+  it('renders ios_share icon with copy link first, then export items', () => {
     grantState.grants = new Set(['model.exportDiagramImage', 'model.importOef', 'model.export'])
-    const wrapper = mountHeader({ canEditModel: true })
+    const wrapper = mountHeader({ canEditModel: true, modelId: 'm1' })
     const btn = exportMenuBtn(wrapper)!
     expect(btn).toBeTruthy()
     // UiIcon глобально стабится в src/test/setup.ts как <i data-icon="name">{{ name }}</i>.
@@ -200,16 +201,35 @@ describe('ModelEditorHeader export menu', () => {
       const items = wrapper.findAll('.icon-toolbar__menu-item')
       const labels = items.map(n => n.text())
       expect(labels).toEqual([
+        'models.copyDiagramLink',
         'toolbar.exportDiagramPng',
         'toolbar.exportDiagramSvg',
         'toolbar.shareDiagramImage',
         'toolbar.exportModelPackage',
         'models.oefImportTitle',
       ])
-      // Иконки пунктов — по утверждённым решениям DGTW-4060 (план, «Утверждённые решения»).
       const itemIcons = items.map(n => n.find('[data-icon]').attributes('data-icon'))
-      expect(itemIcons).toEqual(['image', 'code', 'add_photo_alternate', 'download', 'upload'])
+      expect(itemIcons).toEqual([
+        'link',
+        'image',
+        'code',
+        'add_photo_alternate',
+        'download',
+        'upload',
+      ])
     })
+  })
+
+  it('keeps copy link in the export menu when image and package grants are absent', async () => {
+    grantState.grants = new Set<string>()
+    const wrapper = mountHeader({ hasActiveDiagram: true, modelId: 'm1' })
+    const btn = exportMenuBtn(wrapper)!
+    expect(btn.attributes('disabled')).toBeUndefined()
+    await btn.trigger('click')
+    const items = wrapper.findAll('.icon-toolbar__menu-item')
+    expect(items.map(n => n.text())).toEqual(['models.copyDiagramLink'])
+    await items[0]!.trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['copy-diagram-link']])
   })
 })
 
@@ -247,7 +267,7 @@ describe('ModelEditorHeader flat admin tools', () => {
     ).toBeUndefined()
   })
 
-  it('keeps save as the last toolbar button and drops close-diagram', () => {
+  it('keeps save as the last toolbar button and hides close until the diagram is dirty', () => {
     grantState.grants = new Set(['model.runValidationScripts', 'model.inspectJson'])
     const wrapper = mountHeader({ isAdmin: true, showDiagramWikiButton: true })
     const icons = flatBtns(wrapper)
@@ -255,7 +275,27 @@ describe('ModelEditorHeader flat admin tools', () => {
       .filter(i => i !== 'pan_tool' && i !== 'undo' && i !== 'redo')
     expect(icons[icons.length - 1]).toBe('save')
     expect(icons).not.toContain('close')
-    // Кнопки-сепараторы не считаем: pan_tool идёт первым в тулбаре.
+    expect(icons).not.toContain('link')
+  })
+
+  it('shows close-without-save beside save when the diagram has unsaved changes', async () => {
+    grantState.grants = new Set<string>()
+    const wrapper = mountHeader({
+      isAdmin: true,
+      hasUnsavedChanges: true,
+      hasActiveDiagram: true,
+    })
+    const icons = flatBtns(wrapper).map(b => b.find('[data-icon]').attributes('data-icon'))
+    const closeAt = icons.lastIndexOf('close')
+    const saveAt = icons.lastIndexOf('save')
+    expect(saveAt).toBeGreaterThan(-1)
+    expect(closeAt).toBe(saveAt + 1)
+    const closeBtn = flatBtns(wrapper).find(
+      b => b.find('[data-icon]').attributes('data-icon') === 'close'
+    )!
+    expect(closeBtn.attributes('title')).toBe('toolbar.closeDiagramWithoutSave')
+    await closeBtn.trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['close-diagram-without-save']])
   })
 
   it('hides admin tools without grants and for non-admin', () => {
@@ -448,5 +488,45 @@ describe('ModelEditorHeader validation report button', () => {
     grantState.grants = new Set(['model.validationReport'])
     const wrapper = mountHeader({ modelId: null })
     expect(validationBtn(wrapper)).toBeUndefined()
+  })
+})
+
+describe('ModelEditorHeader compact density', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('hides secondary info labels and left-extra share when shell is compact', async () => {
+    const resize = mockElementWidth()
+    const wrapper = mount(ModelEditorHeader, {
+      props: {
+        hasActiveDiagram: true,
+        diagramName: 'Ctx',
+        diagramVersions: [],
+        selectedDiagramId: 'd1',
+        notationName: 'ArchiMate',
+        notationVersion: '3.1.0',
+        notationOwnerInfo: 'owner@test',
+        canShare: true,
+        showModelWikiButton: true,
+      },
+      global: {
+        stubs: {
+          UiIcon: { template: '<i :data-icon="name" />', props: ['name'] },
+          AppTooltip: { template: '<span><slot /></span>' },
+        },
+      },
+    })
+    resize(wrapper.get('.deh').element, 900)
+    resize(wrapper.get('.icon-toolbar').element, 160)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.model-header__info-label').exists()).toBe(false)
+    expect(wrapper.find('.model-header__info-owner').exists()).toBe(false)
+    const leftShare = wrapper
+      .findAll('button.deh-icon-btn')
+      .find(b => b.find('[data-icon="share"]').exists())
+    expect(leftShare).toBeUndefined()
+    await wrapper.get('button[aria-label="toolbar.moreActions"]').trigger('click')
+    const share = wrapper.findAll('[role="menuitem"]').find(b => b.text().includes('toolbar.shareAccess'))
+    await share!.trigger('click')
+    expect(wrapper.emitted('share')).toEqual([[]])
   })
 })

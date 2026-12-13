@@ -51,7 +51,9 @@ export function useAccessShares() {
       const viewRows = await Promise.all(
         rawShares.map(async share => ({
           ...share,
-          granteeDisplayName: await resolveUserName(share.granteeUserId),
+          granteeDisplayName: share.granteeRole
+            ? t(`featureGrants.roles.${share.granteeRole}`)
+            : await resolveUserName(share.granteeUserId),
           grantedByDisplayName: await resolveUserName(share.grantedByUserId),
           permissionLabel: share.permission === 'EDIT' ? t('share.edit') : t('share.viewOnly'),
         }))

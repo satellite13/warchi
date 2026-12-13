@@ -10,6 +10,8 @@ A diagram is a graphical representation of an architectural model. Each model ca
 2. Enter the name and select the notation
 3. Version is selected automatically — if a diagram with this name already exists, the minor version is incremented
 
+A name may be up to **1024** characters. You can pick a **diagram type** at once (the type catalog lives in the type editor). A type sets required properties and can limit which nodes and links are allowed on the canvas. Two diagrams of the same type in one model cannot share the values the type marks as unique.
+
 ### Switching Between Diagrams
 
 Click the desired diagram in the model tree. If there are unsaved changes, the system will prompt:
@@ -141,6 +143,12 @@ Or hold `Shift` and drag from the element body — Shift is not needed when drag
 - **Zoom** — mouse wheel or trackpad gestures
 - **Pan canvas** — drag on empty space, middle mouse button, or `Space` + drag
 - **Fit to screen** — toolbar button, scales the canvas to fit all elements
+
+### Quick style panel
+
+Clicking a single shape or link opens a compact style panel next to the element: shape, component, color, and line type. The **Quick panel** toolbar button turns it on and off; if a shape or link is already selected, the panel appears at once. Expand opens the full style tab on the right. Numbers and the label template stay in the right panel.
+
+The panel stays closed for a composite shape, a diagram-only link with no relation, a multi-selection, read-only view, and navigation mode.
 
 ### Node and link labels (composite template)
 

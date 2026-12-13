@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { buildApiUrl } from '@/api/config'
+import { editorHeaders, setEditorLease } from '@/api/editorSession'
 import { getCsrfTokenFromCookie, CSRF_HEADER_NAME } from '@/utils/csrfCookie'
 import { apiGet, apiPost } from '@/composables/useApi'
 import type { DiagramLockStatusResponse } from '@/types/api'
@@ -66,6 +67,29 @@ export function useDiagramEditLock(options: {
 
   const heldDiagramId = ref<string | null>(null)
   const heldByUserId = ref<string | null>(null)
+  const heldEpoch = ref<string | null>(null)
+  let suspended = false
+  let listSeq = 0
+
+  function rememberLock(id: string, status: DiagramLockStatusResponse) {
+    clearPoll()
+    isBlockedByOther.value = false
+    lockHolderDisplay.value = null
+    heldDiagramId.value = id
+    heldByUserId.value = status.lockedByUserId ?? null
+    heldEpoch.value = status.lockEpoch ?? null
+    setEditorLease(id, heldEpoch.value)
+    preserveLocalCanvasAfterLockLoss.value = false
+    startHeartbeat(id)
+  }
+
+  function forgetLock(id: string) {
+    heldDiagramId.value = null
+    heldByUserId.value = null
+    heldEpoch.value = null
+    setEditorLease(id, null)
+    clearHeartbeat()
+  }
 
   const isLockHeld = computed(
     () =>
@@ -111,11 +135,12 @@ export function useDiagramEditLock(options: {
     clearHeartbeat()
     heartbeatTimer = setInterval(() => {
       void (async () => {
+        const seq = lockOpSeq
         const res = await apiPost<DiagramLockStatusResponse>(
           `/diagram-locks/${diagramId}/heartbeat`,
           {}
         )
-        if (res.success) return
+        if (res.success || seq !== lockOpSeq || heldDiagramId.value !== diagramId) return
         const status = res.error.status
         if (status === 404 || status === 403 || status === 409) {
           await recoverLostLock()
@@ -129,11 +154,10 @@ export function useDiagramEditLock(options: {
     try {
       const id = heldDiagramId.value
       if (!id) return
-      heldDiagramId.value = null
-      heldByUserId.value = null
-      clearHeartbeat()
       try {
-        await apiPost(`/diagram-locks/${id}/release`, {})
+        const release = apiPost(`/diagram-locks/${id}/release`, {})
+        forgetLock(id)
+        await release
       } catch {
         // Release failed (network error, server down). The server-side lock
         // will expire via heartbeat timeout — log but do not block the caller.
@@ -144,21 +168,31 @@ export function useDiagramEditLock(options: {
     }
   }
 
-  async function fetchLocksList(): Promise<void> {
+  async function fetchLocksList(): Promise<boolean> {
+    const request = ++listSeq
     const mid = options.modelId.value
     if (!mid) {
       locksList.value = []
-      return
+      return false
     }
     const res = await apiGet<PaginatedResponse<DiagramLockStatusResponse>>(
       `/diagram-locks?modelId=${encodeURIComponent(mid)}`
     )
+    if (request !== listSeq || mid !== options.modelId.value || suspended) return false
     if (res.success) {
       const locks = paginatedContent(res.data)
       locksList.value = locks
       checkHeldLockRevoked(locks)
       syncRemoteUpdatedAtFromLocksList()
+      return true
     }
+    if (res.error.status === 403 || res.error.status === 401) {
+      locksList.value = []
+      isBlockedByOther.value = false
+      if (heldDiagramId.value) forgetLock(heldDiagramId.value)
+      lockLost.value = true
+    }
+    return false
   }
 
   /**
@@ -172,36 +206,39 @@ export function useDiagramEditLock(options: {
     const stillOurs =
       entry != null &&
       entry.isLocked &&
+      (!heldEpoch.value || entry.lockEpoch === heldEpoch.value) &&
       (heldByUserId.value == null || entry.lockedByUserId === heldByUserId.value)
     if (stillOurs) return
     void recoverLostLock()
   }
 
   async function recoverLostLock(): Promise<'held' | 'blocked' | 'failed'> {
+    const seq = ++lockOpSeq
     beginLockOp()
     try {
       const diagramId = heldDiagramId.value ?? options.selectedDiagramId.value
-      heldDiagramId.value = null
-      heldByUserId.value = null
-      clearHeartbeat()
-      preserveLocalCanvasAfterLockLoss.value = true
+      if (diagramId) forgetLock(diagramId)
+      preserveLocalCanvasAfterLockLoss.value = options.hasUnsavedDiagramChanges?.() ?? true
       lockLost.value = false
       if (!diagramId) return 'failed'
       const res = await apiPost<DiagramLockStatusResponse>(
         `/diagram-locks/${diagramId}/acquire`,
         {}
       )
+      if (seq !== lockOpSeq || suspended) return 'failed'
       if (res.success && res.data && res.data.reason !== LOCKED_BY_OTHER) {
-        heldDiagramId.value = diagramId
-        heldByUserId.value = res.data.lockedByUserId ?? null
-        startHeartbeat(diagramId)
-        preserveLocalCanvasAfterLockLoss.value = false
+        rememberLock(diagramId, res.data)
         return 'held'
       }
-      if (res.success && res.data?.reason === LOCKED_BY_OTHER) {
+      const conflict = res.success
+        ? res.data
+        : res.error.status === 409 && isLockStatusPayload(res.error.details)
+          ? res.error.details
+          : null
+      if (conflict?.reason === LOCKED_BY_OTHER) {
         isBlockedByOther.value = true
-        lockHolderDisplay.value = res.data.lockedByDisplay ?? null
-        remoteDiagramUpdatedAt.value = res.data.diagramUpdatedAt ?? null
+        lockHolderDisplay.value = conflict.lockedByDisplay ?? null
+        remoteDiagramUpdatedAt.value = conflict.diagramUpdatedAt ?? null
         startBlockedPoll(diagramId)
         return 'blocked'
       }
@@ -218,6 +255,7 @@ export function useDiagramEditLock(options: {
     const diagramId = options.selectedDiagramId.value
     if (!diagramId) return
     const entry = locksList.value.find(l => l.diagramId === diagramId)
+    if (entry) lockHolderDisplay.value = entry.lockedByDisplay ?? null
     const at = entry?.diagramUpdatedAt
     if (at) {
       remoteDiagramUpdatedAt.value = at
@@ -232,6 +270,7 @@ export function useDiagramEditLock(options: {
   }
 
   async function applyLockForSelection(): Promise<void> {
+    if (suspended) return
     beginLockOp()
     try {
       const diagramId = options.selectedDiagramId.value
@@ -246,6 +285,7 @@ export function useDiagramEditLock(options: {
 
       const seq = ++lockOpSeq
       await releaseHeld()
+      if (seq !== lockOpSeq) return
       clearPoll()
       isBlockedByOther.value = false
       lockHolderDisplay.value = null
@@ -277,9 +317,7 @@ export function useDiagramEditLock(options: {
           return
         }
         lockLost.value = false
-        heldDiagramId.value = diagramId
-        heldByUserId.value = d.lockedByUserId ?? null
-        startHeartbeat(diagramId)
+        rememberLock(diagramId, d)
         await fetchLocksList()
         return
       }
@@ -337,7 +375,12 @@ export function useDiagramEditLock(options: {
     if (blockedPollInFlight) return
     blockedPollInFlight = true
     try {
-      await fetchLocksList()
+      if (
+        !(await fetchLocksList()) ||
+        options.selectedDiagramId.value !== diagramId ||
+        !isBlockedByOther.value
+      )
+        return
       const entry = locksList.value.find(l => l.diagramId === diagramId)
       if (!entry || !entry.isLocked) {
         clearPoll()
@@ -363,7 +406,8 @@ export function useDiagramEditLock(options: {
         options.canEditModel.value,
         options.isSelectedDiagramPersistedOnServer.value,
       ] as const,
-    () => {
+    (selection, previous) => {
+      if (selection[0] !== previous[0]) preserveLocalCanvasAfterLockLoss.value = false
       void applyLockForSelection()
     }
   )
@@ -383,21 +427,38 @@ export function useDiagramEditLock(options: {
     { immediate: true }
   )
 
-  const onBeforeWindowUnload = (): void => {
+  const onPageHide = (): void => {
+    suspended = true
+    lockOpSeq++
+    clearPoll()
     const id = heldDiagramId.value
     if (!id) return
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    const path = `/diagram-locks/${id}/release`
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...editorHeaders(path),
+    }
+    preserveLocalCanvasAfterLockLoss.value = !!options.hasUnsavedDiagramChanges?.()
+    forgetLock(id)
     const csrfToken = getCsrfTokenFromCookie()
     if (csrfToken) {
       headers[CSRF_HEADER_NAME] = csrfToken
     }
-    void fetch(buildApiUrl(`/diagram-locks/${id}/release`), {
+    void fetch(buildApiUrl(path), {
       method: 'POST',
       headers,
       body: '{}',
       credentials: 'include',
       keepalive: true,
+    }).catch(() => {
+      /* the lease expires if the page is already offline */
     })
+  }
+
+  const onPageShow = () => {
+    if (!suspended) return
+    suspended = false
+    void applyLockForSelection()
   }
 
   /** Пока вкладка в фоне — отпускаем lock, чтобы другой редактор мог работать; при возврате снова пытаемся взять. */
@@ -410,20 +471,27 @@ export function useDiagramEditLock(options: {
       void releaseHeld().then(() => fetchLocksList())
       return
     }
-    void applyLockForSelection()
+    if (isBlockedByOther.value && options.selectedDiagramId.value)
+      void pollWhileBlocked(options.selectedDiagramId.value)
+    else if (heldDiagramId.value) void recoverLostLock()
+    else void applyLockForSelection()
   }
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', onBeforeWindowUnload)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
     document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   }
 
   onBeforeUnmount(() => {
+    suspended = true
+    lockOpSeq++
     clearHeartbeat()
     clearPoll()
     clearLocksListTimer()
     if (typeof window !== 'undefined') {
-      window.removeEventListener('beforeunload', onBeforeWindowUnload)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
       document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
     }
     void releaseHeld()
@@ -455,12 +523,14 @@ export function useDiagramEditLock(options: {
     const stillOurs =
       entry != null &&
       entry.isLocked &&
+      (!heldEpoch.value || entry.lockEpoch === heldEpoch.value) &&
       (heldByUserId.value == null || entry.lockedByUserId === heldByUserId.value)
     if (stillOurs) return true
     return (await recoverLostLock()) === 'held'
   }
 
   return {
+    heldEpoch,
     locksList,
     isLockHeld,
     isBlockedByOther,

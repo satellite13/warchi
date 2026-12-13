@@ -45,7 +45,7 @@ An administrator can:
 
 ## Deleted resources
 
-The **Deleted** section lists entities removed from catalogs (**soft delete**). Models, notations, types, and shapes disappear from working lists but stay here until an administrator permanently deletes them.
+The **Deleted** section lists entities removed from catalogs (**soft delete**). Models, notations, types, shapes, and diagrams disappear from working lists and stay here until an administrator permanently deletes them or, for a diagram, restores it.
 
 List sections:
 
@@ -53,16 +53,26 @@ List sections:
 - deleted notations;
 - deleted node types;
 - deleted link types;
-- deleted shapes.
+- deleted shapes;
+- deleted diagrams.
 
 Available actions:
 
 - inspect deleted entities;
+- **restore** diagrams only;
 - run **permanent delete** after confirmation.
 
 Permanent delete can be **blocked** (HTTP 409) while the entity is still in use: for example a notation in active models, or a type in components, nodes, and links.
 
-> Permanent delete is irreversible. Use it only after confirming the resource is no longer needed. There is no restore-from-trash action in the UI.
+A diagram’s **Auto-delete** column shows a countdown or **Postponed**. Purge waits while the diagram still has comments, favorites, or public preview links. Those diagrams can be restored or permanently deleted by hand.
+
+> Permanent delete is irreversible. Models, notations, types, and shapes cannot be restored from the trash — only diagrams can.
+
+## Audit
+
+The **Audit** section (`/admin/audit`) is the entity change log. Rows are kept for **5 days**.
+
+Filters: entity, operation, user (email, partial match), row id, and period. Expand a row to see **Before** and **After**.
 
 ## Diagram locks
 

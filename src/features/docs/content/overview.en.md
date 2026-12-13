@@ -62,7 +62,7 @@ See comparison details in:
 
 The system uses a combination of roles and policy/ACL permissions:
 
-- **ADMIN** — access to the admin panel (`ADMIN_PANEL:VIEW`): users, deleted resources, and force-releasing diagram edit locks. Access to workspace resources is still governed by ownership and sharing (policy/ACL).
+- **ADMIN** — access to the admin panel (`ADMIN_PANEL:VIEW`): users, deleted resources, the audit log, and force-releasing diagram edit locks. Access to workspace resources is still governed by ownership and sharing (policy/ACL).
 - **USER** — works with their own resources and those shared with them.
 - Sharing of top-level entities (models, notations, types, shapes, scripts) supports two levels:
   - **VIEW** — view only;

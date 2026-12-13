@@ -256,7 +256,7 @@ describe('executeModelEditorSave', () => {
 
   it('uses batch path for entity create/update/delete and refreshes timestamps', async () => {
     const batchRequest = {
-      nodes: { create: [{ tempId: 'tmp' }], update: [], delete: [] },
+      nodes: { create: [{ tempId: 'tmp' }], update: [], delete: ['n-del'] },
       links: { create: [], update: [], delete: [] },
       diagrams: { create: [], update: [], delete: [] },
     }
@@ -360,6 +360,45 @@ describe('executeModelEditorSave', () => {
     expect(modelInitialName.value).toBe('Renamed')
     expect(mocks.batchSave).not.toHaveBeenCalled()
     expect(mocks.saveNodes).not.toHaveBeenCalled()
+  })
+
+  it('freezes the batch before metadata I/O and keeps a second rename on partial failure', async () => {
+    const state = ref(createState())
+    const model = ref<ModelData | null>({
+      id: 'model-1',
+      name: 'First',
+      version: '1.0.0',
+      ownerId: 'owner-1',
+      attrs: null,
+    })
+    const dirty = ref(true)
+    const acknowledged = vi.fn()
+    mocks.hasBatchChanges.mockReturnValue(true)
+    mocks.batchSave.mockResolvedValue({ success: false, error: { status: 500, message: 'failed' } })
+    mocks.saveModelMetadata.mockImplementationOnce(async submitted => {
+      model.value!.name = 'Second'
+      return { data: submitted }
+    })
+    const result = await executeModelEditorSave({
+      model,
+      modelDirty: dirty,
+      modelInitialName: ref('Old'),
+      modelCatalog: ref([]),
+      state,
+      pendingForceBatch: ref(false),
+      batchSaveConflict: ref(null),
+      saveError: ref(null),
+      onProgress: vi.fn(),
+      scheduleSaveErrorClear: vi.fn(),
+      onMetadataSaved: acknowledged,
+    })
+    expect(result).toBe(false)
+    expect(mocks.buildBatchSaveRequest.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.saveModelMetadata.mock.invocationCallOrder[0]!
+    )
+    expect(acknowledged).toHaveBeenCalledOnce()
+    expect(model.value?.name).toBe('Second')
+    expect(dirty.value).toBe(true)
   })
 
   it('stores conflict list on batch 409', async () => {

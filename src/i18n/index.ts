@@ -1,5 +1,6 @@
 import { createI18n } from 'vue-i18n'
 import { messages, type SupportedLocale } from './messages'
+import { russianPlural } from './russianPlural'
 
 export const LOCALE_STORAGE_KEY = 'warchi.locale'
 const DEFAULT_LOCALE: SupportedLocale = 'ru'
@@ -17,6 +18,7 @@ const i18n = createI18n({
   locale: initialLocale,
   fallbackLocale: DEFAULT_LOCALE,
   messages,
+  pluralRules: { ru: russianPlural },
 })
 
 if (typeof document !== 'undefined') {

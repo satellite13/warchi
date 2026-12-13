@@ -5,6 +5,7 @@ import { toEditorDiagram } from './modelEditorMappers'
 
 type StateSource = ModelEditorState | (() => ModelEditorState)
 export type EnsureDiagramAttrsOptions = {
+  refreshSaved?: boolean
   expectedModelId?: string
   shouldApply?: () => boolean
   signal?: AbortSignal
@@ -65,7 +66,9 @@ export async function ensureDiagramAttrsLoaded(
   const requestKey = `${expectedModelId}:${diagramId}`
 
   if (current.modelId !== expectedModelId) return null
-  if (!current._attrsPending) return current
+  if (!current._attrsPending && (!options.refreshSaved || current._isDirty || current._isNew)) {
+    return current
+  }
 
   let request = inFlightById.get(requestKey)
   if (!request || request.signal !== options.signal) {
@@ -102,6 +105,10 @@ export async function ensureDiagramAttrsLoaded(
     )
     if (writeIndex < 0) return null
     const previous = latest.diagrams[writeIndex]!
+    // An editor may acquire and modify the canvas while the post-spectate GET is in flight.
+    if (options.refreshSaved && (previous._isDirty || previous._isNew || previous._isDeleted)) {
+      return previous
+    }
     const keepLiveInstances = (previous._liveCanvasEpoch ?? 0) > 0
     const next: EditorDiagram = {
       ...hydrated,

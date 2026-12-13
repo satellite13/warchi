@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.26.9] - 2026-12-13
+
+### Added
+
+- The editor header overflows extra actions into a ⋯ menu, centers the toolbar on the canvas, and keeps view-only, draft, and version status on the right edge.
+- Clicking a shape or a link opens a quick style panel on the canvas. A toolbar button turns it on and off, and expand opens the full style tab on the right.
+- A node type has a Duplicate names flag: sibling nodes of that type may share a name.
+- Model tree folders are yellow and diagrams are blue.
+- A notation component can set a palette button color separately from the figure fill.
+- Diagram settings menu items use short labels; the full description is in the tooltip.
+- A local draft lists each changed object and can restore or keep the server copy one by one.
+- Share a model with a role, not only with a user. A role grant is not a public share.
+- Diagram types: required properties, allowed nodes and links, and unique values inside one model.
+- Administrators can pin up to three model groups to the top of the catalog.
+- Deleted diagrams can be restored from Administration → Deleted. Purge waits while comments, favorites, or public preview links remain.
+- Administration → Audit lists entity changes for five days and can search by a partial email.
+
+### Changed
+
+- Draft sync is icon-only (`local` / `synced`) with a tooltip; the header no longer shows “saved locally” or “synced” labels.
+- Model, diagram, node, and link names may be up to 1024 characters.
+- The validation report includes diagram integrity and opens the canvas with markers.
+
+### Fixed
+
+- Spectator and lock-holder avatars stay in the header; a lock-epoch refresh no longer clears the spectator list.
+
 ## [0.26.8] - 2026-11-24
 
 ### Changed

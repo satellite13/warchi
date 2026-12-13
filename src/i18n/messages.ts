@@ -8,6 +8,7 @@ import { homeMessages } from './locales/home'
 import { docsMessages } from './locales/docs'
 import { validationScriptsMessages } from './locales/validationScripts'
 import { commentsMessages } from './locales/comments'
+import { diagramTypesMessages } from './locales/diagramTypes'
 
 type DeepRecord = Record<string, unknown>
 
@@ -36,7 +37,8 @@ const mergedMessages = deepMerge(
   homeMessages,
   docsMessages,
   validationScriptsMessages,
-  commentsMessages
+  commentsMessages,
+  diagramTypesMessages
 ) as typeof commonMessages &
   typeof authMessages &
   typeof modelsMessages &
@@ -46,7 +48,8 @@ const mergedMessages = deepMerge(
   typeof homeMessages &
   typeof docsMessages &
   typeof validationScriptsMessages &
-  typeof commentsMessages
+  typeof commentsMessages &
+  typeof diagramTypesMessages
 
 type SupportedMessages = {
   ru: (typeof mergedMessages)['ru']

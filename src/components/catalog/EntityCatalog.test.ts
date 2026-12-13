@@ -1,8 +1,9 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import EntityCatalog from './EntityCatalog.vue'
 import ListHeader from '../list/ListHeader.vue'
+import ToggleSwitch from '../forms/ToggleSwitch.vue'
 import type { EntityListConfig } from '../../composables/useEntityList'
 
 vi.mock('vue-i18n', async importOriginal => {
@@ -21,13 +22,17 @@ vi.mock('../../composables/useAuth', () => ({
   useAuth: () => ({ currentUser: ref(null) }),
 }))
 
+const filteredItems = ref<
+  Array<{ name: string; versions: Array<{ id: string; name: string; version: string }> }>
+>([])
+
 vi.mock('../../composables/useEntityList', () => ({
   useEntityList: () => ({
     ownerEmails: ref(new Map()),
     isLoading: ref(false),
     errorMessage: ref(null),
     searchQuery: ref(''),
-    filteredItems: ref([]),
+    filteredItems,
     itemCount: ref(0),
     showCreateModal: ref(false),
     newItemName: ref(''),
@@ -52,7 +57,7 @@ vi.mock('../../composables/useEntityList', () => ({
     openRenameModal: vi.fn(),
     closeRenameModal: vi.fn(),
     renameItem: vi.fn(),
-    getSelectedItem: vi.fn(),
+    getSelectedItem: (group: { versions: Array<{ id: string }> }) => group.versions[0] ?? null,
     handleVersionChange: vi.fn(),
     createItem: vi.fn(),
     deleteItem: vi.fn(),
@@ -63,6 +68,22 @@ vi.mock('../../composables/useEntityList', () => ({
     openIconModal: vi.fn(),
     closeIconModal: vi.fn(),
     submitIconChange: vi.fn(),
+  }),
+}))
+
+const favoriteNames = ref(new Set<string>())
+const loadFavorites = vi.fn(async () => undefined)
+const toggleFavorite = vi.fn(async () => true)
+
+vi.mock('../../composables/useModelFavorites', () => ({
+  useModelFavorites: () => ({
+    favoriteNames,
+    isLoaded: ref(true),
+    isLoading: ref(false),
+    favoriteCount: ref(0),
+    isFavorite: (name: string) => favoriteNames.value.has(name),
+    loadFavorites,
+    toggleFavorite,
   }),
 }))
 
@@ -86,6 +107,14 @@ function mountCatalog(props: Record<string, unknown> = {}) {
 }
 
 describe('EntityCatalog', () => {
+  beforeEach(() => {
+    filteredItems.value = []
+    favoriteNames.value = new Set()
+    loadFavorites.mockClear()
+    toggleFavorite.mockClear()
+    window.localStorage.removeItem('warchi.models.favoritesOnly')
+  })
+
   it('shows search and count header by default', () => {
     const wrapper = mountCatalog()
 
@@ -96,5 +125,42 @@ describe('EntityCatalog', () => {
     const wrapper = mountCatalog({ showSearch: false })
 
     expect(wrapper.findComponent(ListHeader).exists()).toBe(false)
+  })
+
+  it('shows favorites switch and filters cards when enableFavorites is on', async () => {
+    filteredItems.value = [
+      { name: 'Alpha', versions: [{ id: 'a1', name: 'Alpha', version: '1.0.0' }] },
+      { name: 'Beta', versions: [{ id: 'b1', name: 'Beta', version: '1.0.0' }] },
+    ]
+    favoriteNames.value = new Set(['Alpha'])
+
+    const wrapper = mountCatalog({ enableFavorites: true })
+    expect(wrapper.findComponent(ToggleSwitch).exists()).toBe(true)
+    expect(loadFavorites).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Alpha')
+    expect(wrapper.text()).toContain('Beta')
+    // Счётчик моделей на экране «Модели» скрыт.
+    expect(wrapper.find('.result-count').exists()).toBe(false)
+
+    await wrapper.findComponent(ToggleSwitch).vm.$emit('update:modelValue', true)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('Alpha')
+    expect(wrapper.text()).not.toContain('Beta')
+    expect(window.localStorage.getItem('warchi.models.favoritesOnly')).toBe('1')
+  })
+
+  it('puts favorite models first when favorites-only is off', () => {
+    filteredItems.value = [
+      { name: 'Beta', versions: [{ id: 'b1', name: 'Beta', version: '1.0.0' }] },
+      { name: 'Alpha', versions: [{ id: 'a1', name: 'Alpha', version: '1.0.0' }] },
+      { name: 'Gamma', versions: [{ id: 'g1', name: 'Gamma', version: '1.0.0' }] },
+    ]
+    favoriteNames.value = new Set(['Alpha'])
+
+    const wrapper = mountCatalog({ enableFavorites: true })
+    const titles = wrapper.findAll('.model-card__title').map(n => n.text())
+    expect(titles[0]).toBe('Alpha')
+    expect(titles.slice(1)).toEqual(['Beta', 'Gamma'])
   })
 })

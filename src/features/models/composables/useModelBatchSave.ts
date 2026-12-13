@@ -56,6 +56,7 @@ export interface BatchSaveRequest {
       version: string
       notationId: string
       nodeId: string | null
+      diagramTypeId?: string | null
       attrs: string | null
       replaceDeletedId?: string
     }>
@@ -65,6 +66,8 @@ export interface BatchSaveRequest {
       version: string
       notationId: string
       nodeId: string | null
+      diagramTypeId?: string | null
+      clearDiagramType?: boolean
       attrs: string | null
       baseUpdatedAt?: string | null
     }>
@@ -163,6 +166,7 @@ export function buildBatchSaveRequest(
           version: d.version,
           notationId: d.notationId,
           nodeId: d.nodeId ?? null,
+          diagramTypeId: d.diagramTypeId ?? null,
           attrs: serializeDiagramAttrs(d.parsedAttrs),
           ...(d._replaceDeletedId ? { replaceDeletedId: d._replaceDeletedId } : {}),
         })),
@@ -174,6 +178,8 @@ export function buildBatchSaveRequest(
           version: d.version,
           notationId: d.notationId,
           nodeId: d.nodeId ?? null,
+          diagramTypeId: d.diagramTypeId ?? null,
+          ...(!d.diagramTypeId && d._savedDiagramTypeId ? { clearDiagramType: true } : {}),
           // Unhydrated list rows have empty parsedAttrs — omit canvas so the
           // server keeps the stored instances (folder move / rename only).
           // Where _attrsPending is set but the row still carries local canvas
@@ -365,6 +371,19 @@ export async function refreshBatchSavedEntityTimestamps(
   await Promise.all(tasks)
 }
 
+// Compare the exact wire values before temporary IDs are remapped. Object identity
+// and dirty flags alone cannot distinguish two consecutive edits of the same row.
+function submittedVersions(batch: BatchSaveRequest) {
+  const versions = new Map<string, string>()
+  for (const group of ['nodes', 'links', 'diagrams'] as const) {
+    for (const row of batch[group].create)
+      versions.set(`${group}:${row.tempId}`, JSON.stringify(row))
+    for (const row of batch[group].update) versions.set(`${group}:${row.id}`, JSON.stringify(row))
+    for (const id of batch[group].delete) versions.set(`${group}:${id}`, 'delete')
+  }
+  return versions
+}
+
 export function applyBatchRemapping(
   response: BatchSaveResponse,
   nodes: EditorNode[],
@@ -373,6 +392,9 @@ export function applyBatchRemapping(
   request?: BatchSaveRequest
 ): void {
   const { nodeIdMap, linkIdMap, diagramIdMap } = response
+  const sent = request && submittedVersions(request)
+  const current = request && submittedVersions(buildBatchSaveRequest(nodes, links, diagrams))
+  const changed = (key: string) => sent?.get(key) !== current?.get(key)
 
   // Build sets of IDs that were actually included in the batch request,
   // so we only clear dirty/new flags for those entities (not ones edited concurrently).
@@ -418,7 +440,7 @@ export function applyBatchRemapping(
       node.parentNodeId = nodeIdMap[node.parentNodeId]!
     }
     if (isInBatch(batchNodeIds, node.id, previousId)) {
-      node._isDirty = false
+      node._isDirty = changed(`nodes:${previousId}`)
     }
   }
 
@@ -437,7 +459,7 @@ export function applyBatchRemapping(
       }
     }
     if (isInBatch(batchLinkIds, link.id, previousId)) {
-      link._isDirty = false
+      link._isDirty = changed(`links:${previousId}`)
     }
   }
 
@@ -456,7 +478,26 @@ export function applyBatchRemapping(
       diagram._isNew = false
     }
     if (isInBatch(batchDiagramIds, diagram.id, previousId)) {
-      diagram._isDirty = false
+      diagram._isDirty = changed(`diagrams:${previousId}`)
     }
+  }
+}
+
+/** Открытая диаграмма и узел держат старый id, пока batch-save не подменит его на серверный. */
+export function remapOpenIds(
+  open: {
+    diagramId: string | null
+    nodeId: string | null
+    modelNodeIds: readonly string[]
+  },
+  maps: {
+    nodeIdMap: Record<string, string>
+    diagramIdMap: Record<string, string>
+  }
+): { diagramId: string | null; nodeId: string | null; modelNodeIds: string[] } {
+  return {
+    diagramId: (open.diagramId && maps.diagramIdMap[open.diagramId]) || open.diagramId,
+    nodeId: (open.nodeId && maps.nodeIdMap[open.nodeId]) || open.nodeId,
+    modelNodeIds: open.modelNodeIds.map(id => maps.nodeIdMap[id] ?? id),
   }
 }

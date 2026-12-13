@@ -21,7 +21,8 @@ export type SelectionElementLike = { state: string }
 export function resolvePapIdsFromSelectionProps(
   input: SelectionPropsInput,
   nodeIdToInstance: Map<string, SelectionNodeEntity>,
-  edgeIdToInstance: Map<string, SelectionEdgeEntity>
+  edgeIdToInstance: Map<string, SelectionEdgeEntity>,
+  options?: { expandToAllLinkEdges?: boolean }
 ): string[] {
   const selectedInstanceIds = input.selectedInstanceIds ?? []
   const targetPapIds: string[] = []
@@ -42,8 +43,12 @@ export function resolvePapIdsFromSelectionProps(
     return targetPapIds
   }
 
+  // With edge edit points on, a selected link highlights every edge instance drawn
+  // for it, so each polyline shows its own bend points and is edited separately.
+  const expandToAllLinkEdges = options?.expandToAllLinkEdges === true && !!input.selectedModelLinkId
+
   const selectedEdgeInstanceId = input.selectedEdgeInstanceId ?? null
-  if (selectedEdgeInstanceId) {
+  if (selectedEdgeInstanceId && !expandToAllLinkEdges) {
     const papId = `edge-${selectedEdgeInstanceId}`
     if (edgeIdToInstance.has(papId)) targetPapIds.push(papId)
     return targetPapIds
@@ -53,7 +58,7 @@ export function resolvePapIdsFromSelectionProps(
     for (const [papId, entity] of edgeIdToInstance) {
       if (entity.modelLinkId === input.selectedModelLinkId) {
         targetPapIds.push(papId)
-        break
+        if (!expandToAllLinkEdges) break
       }
     }
   }
@@ -163,6 +168,7 @@ export function useDiagramSelectionBridge(options: {
   getElement: (id: string) => SelectionElementLike | null | undefined
   nodeIdToInstance: Map<string, SelectionNodeEntity>
   edgeIdToInstance: Map<string, SelectionEdgeEntity>
+  expandToAllLinkEdges?: () => boolean
 }) {
   const withSuppressedSelection = (fn: () => void): void => {
     options.suppressSelectionEvent.value = true
@@ -180,7 +186,8 @@ export function useDiagramSelectionBridge(options: {
     const targetPapIds = resolvePapIdsFromSelectionProps(
       input,
       options.nodeIdToInstance,
-      options.edgeIdToInstance
+      options.edgeIdToInstance,
+      { expandToAllLinkEdges: options.expandToAllLinkEdges?.() === true }
     )
 
     if (targetPapIds.length > 0) {

@@ -5,7 +5,7 @@ import BaseModal from "./BaseModal.vue";
 import ShareGrantForm from "./ShareGrantForm.vue";
 import { useAccessShares } from "../../composables/useAccessShares";
 import { useUserSearch } from "../../composables/useUserSearch";
-import type { SharePermission, ShareResourceType } from "../../types/api";
+import type { ShareGranteeRole, SharePermission, ShareResourceType } from "../../types/api";
 
 const props = defineProps<{
   title: string;
@@ -41,9 +41,15 @@ const {
 
 const selectedPermission = ref<SharePermission>("VIEW");
 const shareWithAllUsers = ref(false);
+const availableRoles = computed<ShareGranteeRole[]>(() =>
+  props.resourceType === "MODEL" ? ["architect", "editor", "reader", "viewer"] : []
+);
+const selectedRoles = ref<ShareGranteeRole[]>([]);
 
 const canSubmit = computed(
-  () => (shareWithAllUsers.value || selectedUser.value !== null) && !isSubmitting.value
+  () =>
+    (shareWithAllUsers.value || selectedUser.value !== null || selectedRoles.value.length > 0) &&
+    !isSubmitting.value
 );
 
 const load = async () => {
@@ -58,18 +64,22 @@ const searchUsers = async (): Promise<void> => {
 const submitShare = async () => {
   if (!canSubmit.value) return;
   const user = selectedUser.value;
-  if (!shareWithAllUsers.value && !user) return;
+  if (!shareWithAllUsers.value && !user && selectedRoles.value.length === 0) return;
 
+  const useRoles = selectedRoles.value.length > 0;
   const ok = await grantShare({
     resourceType: props.resourceType,
     resourceId: props.resourceId,
-    granteeUserId: shareWithAllUsers.value ? null : user?.id,
+    ...(useRoles
+      ? { granteeRoles: selectedRoles.value }
+      : { granteeUserId: shareWithAllUsers.value ? null : user?.id }),
     permission: selectedPermission.value
   });
   if (ok) {
     resetSearch();
     selectedPermission.value = "VIEW";
     shareWithAllUsers.value = false;
+    selectedRoles.value = [];
   }
 };
 
@@ -79,12 +89,14 @@ const revoke = async (shareId: string) => {
 
 watch(shareWithAllUsers, (enabled) => {
   if (!enabled) return;
+  selectedRoles.value = [];
   resetSearch();
 });
 
 watch(
   () => [props.resourceType, props.resourceId] as const,
   () => {
+    selectedRoles.value = [];
     load();
   }
 );
@@ -100,6 +112,8 @@ onMounted(load);
           v-model:share-with-all-users="shareWithAllUsers"
           v-model:user-search-email="userSearchEmail"
           v-model:selected-permission="selectedPermission"
+          v-model:selected-roles="selectedRoles"
+          :available-roles="availableRoles"
           :selected-user="selectedUser"
           :search-results="searchResults"
           :search-performed="searchPerformed"

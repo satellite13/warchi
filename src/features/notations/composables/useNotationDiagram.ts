@@ -25,6 +25,7 @@ import {
 import { customOutlineToPath2D, customOutlineToSvgPath } from '@/utils/customOutlinePath'
 import { diagramShapeFactories } from '@/utils/diagramShapes'
 import { applyContentInsetFromStyle } from '@/features/diagram-style/utils/applyContentInsetFromStyle'
+import { installRightButtonPan } from '@/features/diagram/rightButtonPan'
 import {
   ensureNodeShapeScaleSliceCatalog,
   withResolvedScaleSlice,
@@ -54,6 +55,7 @@ export interface NotationDiagramOptions {
   state: Ref<NotationEditorState>
   selectedId: Ref<string | null>
   onSelect: (id: string | null, kind: EntityKind | null) => void
+  getContainerEl?: () => HTMLElement | null
 }
 
 const ANCHOR_STYLE = {
@@ -137,6 +139,7 @@ export function useNotationDiagram(options: NotationDiagramOptions) {
   const nodeIdToEntity = new Map<string, { id: string; kind: EntityKind }>()
   const edgeIdToEntity = new Map<string, { id: string; kind: EntityKind }>()
   let cleanupSelectionOutlineOverlay: (() => void) | null = null
+  let cleanupRightButtonPan: (() => void) | null = null
   let syncingRelationSelection = false
   let syncingSelectionFromState = false
 
@@ -733,6 +736,17 @@ export function useNotationDiagram(options: NotationDiagramOptions) {
     selectionManagerRef.value = selectionManager
     navigationManagerRef.value = interactionManager.navigation
 
+    cleanupRightButtonPan?.()
+    cleanupRightButtonPan = null
+    const containerEl = options.getContainerEl?.()
+    if (containerEl) {
+      cleanupRightButtonPan = installRightButtonPan(
+        containerEl,
+        renderer.getCanvas(),
+        interactionManager.navigation
+      )
+    }
+
     cleanupSelectionOutlineOverlay?.()
     cleanupSelectionOutlineOverlay = renderer.addOverlayRenderer(ctx => {
       const selectedEntityId = selectedId.value
@@ -929,6 +943,8 @@ export function useNotationDiagram(options: NotationDiagramOptions) {
   function destroyRenderer() {
     cleanupSelectionOutlineOverlay?.()
     cleanupSelectionOutlineOverlay = null
+    cleanupRightButtonPan?.()
+    cleanupRightButtonPan = null
     interactionManagerRef.value = null
     selectionManagerRef.value = null
     navigationManagerRef.value = null

@@ -1188,4 +1188,132 @@ describe('oefToBatchSave', async () => {
     expect(result.request.links.create).toHaveLength(1)
     expect(result.warnings.some(w => w.code === 'parallelLinkSkipped')).toBe(true)
   })
+
+  it('warchi:targetId forces reuse of the target node even when reuse is disabled', async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m1">
+  <name>M</name>
+  <propertyDefinitions>
+    <propertyDefinition identifier="propid-1" type="string"><name>warchi:targetId</name></propertyDefinition>
+  </propertyDefinitions>
+  <elements>
+    <element identifier="el-a" xsi:type="BusinessService">
+      <name>A</name>
+      <properties><property propertyDefinitionRef="propid-1"><value>n-target</value></property></properties>
+    </element>
+    <element identifier="el-b" xsi:type="BusinessProcess"><name>B</name></element>
+  </elements>
+  <relationships />
+  <views><diagrams /></views>
+</model>`
+    const draft = buildImportDraft(parseOefXml(xml))
+    const result = await buildOefBatchSaveRequest({
+      draft,
+      mapping: buildFullMappingState(),
+      notationId: 'notation-1',
+      parentNodeId: 'root-node-id',
+      existingNodes: [editorNode({ id: 'n-target', name: 'A', nodeTypeId: 'nt-business-service' })],
+      reuseSettings: createDefaultOefReuseSettings(), // reuse disabled by default
+    })
+    // The BusinessService node with warchi:targetId is merged into n-target, not created.
+    expect(
+      result.request.nodes.create.find(item => item.nodeTypeId === 'nt-business-service')
+    ).toBeUndefined()
+    expect(result.reuseCounts.nodesReused).toBe(1)
+    // The marker must not leak into persisted node properties.
+    const created = result.request.nodes.create.find(
+      item => item.nodeTypeId === 'nt-business-process'
+    )
+    expect(created).toBeTruthy()
+    const createdAttrs = parseNodeAttrs(created!.attrs)
+    expect(createdAttrs.oef?.properties?.['warchi:targetId']).toBeUndefined()
+  })
+
+  it('warchi:targetId update keeps attrs.oef.entityId = archi id (not the real uuid)', async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" identifier="m1">
+  <name>M</name>
+  <propertyDefinitions>
+    <propertyDefinition identifier="propid-1" type="string"><name>warchi:targetId</name></propertyDefinition>
+  </propertyDefinitions>
+  <elements>
+    <element identifier="el-a" xsi:type="BusinessService">
+      <name>A</name>
+      <properties><property propertyDefinitionRef="propid-1"><value>n-target</value></property></properties>
+    </element>
+  </elements>
+  <relationships />
+  <views><diagrams /></views>
+</model>`
+    const draft = buildImportDraft(parseOefXml(xml))
+    const result = await buildOefBatchSaveRequest({
+      draft,
+      mapping: buildFullMappingState(),
+      notationId: 'notation-1',
+      parentNodeId: 'root-node-id',
+      existingNodes: [editorNode({ id: 'n-target', name: 'A', nodeTypeId: 'nt-business-service' })],
+      reuseSettings: {
+        ...createDefaultOefReuseSettings(),
+        onNodeMatch: 'updateFromOef',
+      },
+    })
+    const update = result.request.nodes.update.find(item => item.id === 'n-target')
+    expect(update).toBeTruthy()
+    const attrs = parseNodeAttrs(update!.attrs)
+    expect(attrs.oef?.entityId).toBe('el-a')
+    expect(attrs.oef?.properties?.['warchi:targetId']).toBeUndefined()
+  })
+
+  it('strips warchi:targetId from created and updated folder attrs (oef.properties)', async () => {
+    const draft = buildImportDraft(parseOefXml(mainXml))
+    draft.organizations = [
+      {
+        label: 'Business',
+        properties: { 'warchi:targetId': 'dir-existing' },
+        children: [],
+      },
+      {
+        label: 'Fresh',
+        properties: { 'warchi:targetId': 'dir-other' },
+        children: [],
+      },
+    ]
+    const existingDir = editorNode({
+      id: 'dir-existing',
+      name: 'Business',
+      nodeTypeId: 'nt-directory',
+      parentNodeId: 'root-node-id',
+    })
+
+    const result = await buildOefBatchSaveRequest({
+      draft,
+      mapping: buildFullMappingState(),
+      notationId: 'notation-1',
+      directoryNodeTypeId: 'nt-directory',
+      parentNodeId: 'root-node-id',
+      existingNodes: [existingDir],
+      reuseSettings: {
+        ...createDefaultOefReuseSettings(),
+        nodesMode: 'reuseMatching',
+        onNodeMatch: 'updateFromOef',
+      },
+    })
+
+    // Sanity: the draft folders do carry the exporter marker.
+    expect(draft.organizations[0]!.properties?.['warchi:targetId']).toBe('dir-existing')
+    expect(draft.organizations[1]!.properties?.['warchi:targetId']).toBe('dir-other')
+
+    // Update path (makeDirectoryAttrs is not involved): the matched folder gets
+    // nodes.update without the marker in attrs.oef.properties.
+    const update = result.request.nodes.update.find(item => item.id === 'dir-existing')
+    expect(update).toBeTruthy()
+    const updateAttrs = parseNodeAttrs(update!.attrs)
+    expect(updateAttrs.oef?.properties?.['warchi:targetId']).toBeUndefined()
+
+    // Create path: the unmatched folder is created without the marker too.
+    const created = result.request.nodes.create.find(item => item.name === 'Fresh')
+    expect(created).toBeTruthy()
+    const createdAttrs = parseNodeAttrs(created!.attrs)
+    expect(createdAttrs.oef?.properties?.['warchi:targetId']).toBeUndefined()
+  })
 })

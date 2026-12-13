@@ -1,12 +1,13 @@
 import { mount } from '@vue/test-utils'
 import { defineComponent, nextTick, ref, type Ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiDelete, apiPost } from '@/composables/useApi'
+import { apiDelete, apiGet, apiPost } from '@/composables/useApi'
 import { parseDiagramAttrs } from '../modelAttrs'
 import type { ModelEditorState } from '../types'
 import { useDiagramRealtimeCollab, type DiagramSpectatorEntry } from './useDiagramRealtimeCollab'
 
 vi.mock('@/composables/useApi', () => ({
+  apiGet: vi.fn(),
   apiDelete: vi.fn(),
   apiPost: vi.fn(),
 }))
@@ -39,6 +40,7 @@ function createState(): ModelEditorState {
 }
 
 function mountCollab(options?: {
+  epoch?: string
   isLockHolder?: boolean
   isSpectator?: boolean
   selectedDiagramId?: string | null
@@ -59,6 +61,7 @@ function mountCollab(options?: {
           state,
           selectedDiagramId,
           currentUserId,
+          lockEpoch: ref(options?.epoch ?? null),
           isLockHolder,
           isSpectator,
           preserveLocalCanvasAfterLockLoss,
@@ -79,6 +82,10 @@ describe('useDiagramRealtimeCollab', () => {
   beforeEach(() => {
     vi.useRealTimers()
     vi.mocked(apiDelete).mockReset()
+    vi.mocked(apiGet).mockResolvedValue({
+      success: true,
+      data: { lockEpoch: 'epoch', revision: 0, snapshot: null },
+    })
     vi.mocked(apiPost).mockReset()
     vi.mocked(apiPost).mockResolvedValue({ success: true, data: {} })
     vi.mocked(apiDelete).mockResolvedValue({ success: true, data: undefined })
@@ -97,10 +104,10 @@ describe('useDiagramRealtimeCollab', () => {
       },
     })
 
-    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes).toEqual([
+    expect(collab.liveScene.value?.nodes).toEqual([
       { id: 'node-instance-1', modelNodeId: 'node-1', x: 10, y: 20 },
     ])
-    expect(state.value.diagrams[0]?._liveCanvasEpoch).toBe(1)
+    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes).toEqual([])
     expect(collab.liveCanvasEpoch.value).toBe(1)
   })
 
@@ -118,10 +125,10 @@ describe('useDiagramRealtimeCollab', () => {
       },
     })
 
-    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes).toEqual([
+    expect(collab.liveScene.value?.nodes).toEqual([
       { id: 'node-instance-1', modelNodeId: 'node-1', x: 10, y: 20 },
     ])
-    expect(state.value.diagrams[0]?._liveCanvasEpoch).toBe(1)
+    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes).toEqual([])
     expect(collab.liveCanvasEpoch.value).toBe(1)
   })
 
@@ -181,6 +188,42 @@ describe('useDiagramRealtimeCollab', () => {
     expect(collab.diagramSpectators.value).toEqual(viewers)
   })
 
+  it('keeps spectators when only the lock epoch is refreshed', async () => {
+    const lockEpoch = ref('epoch-1')
+    const state = ref(createState()) as Ref<ModelEditorState>
+    const selectedDiagramId = ref('diagram-1')
+    const isLockHolder = ref(true)
+    const isSpectator = ref(false)
+    let collab!: ReturnType<typeof useDiagramRealtimeCollab>
+    mount(
+      defineComponent({
+        setup() {
+          collab = useDiagramRealtimeCollab({
+            state,
+            selectedDiagramId,
+            currentUserId: ref('user-self'),
+            lockEpoch,
+            isLockHolder,
+            isSpectator,
+            getDiagramRenderer: () => null as never,
+          })
+          return () => null
+        },
+      })
+    )
+    const viewers: DiagramSpectatorEntry[] = [{ userId: 'user-2', displayName: 'Second User' }]
+    collab.handleModelTopicBroadcast({
+      type: 'diagram_spectators',
+      diagramId: 'diagram-1',
+      lockEpoch: 'epoch-1',
+      viewers,
+    })
+    expect(collab.diagramSpectators.value).toEqual(viewers)
+    lockEpoch.value = 'epoch-2'
+    await nextTick()
+    expect(collab.diagramSpectators.value).toEqual(viewers)
+  })
+
   it('sends pointer coordinates in world space for the lock holder', async () => {
     vi.setSystemTime(new Date('2026-01-01T00:00:00.200Z'))
     const { collab } = mountCollab({ isLockHolder: true })
@@ -207,10 +250,33 @@ describe('useDiagramRealtimeCollab', () => {
     })
   })
 
-  it('does not post live or pointer when there are no spectators', () => {
+  it('publishes a complete new block before spectators arrive but not the pointer', () => {
     const { collab, state } = mountCollab({ isLockHolder: true })
+    state.value.nodes.push({
+      id: 'm-n1',
+      modelId: 'model-1',
+      name: 'Unsaved',
+      ownerId: 'owner',
+      nodeTypeId: 'type',
+      _isNew: true,
+      parsedAttrs: {
+        documentFileId: 'private',
+        treeOrder: 0,
+        notationComponents: {},
+        componentProperties: {},
+        typeProperties: { internal: 'private' },
+      },
+    })
     state.value.diagrams[0]!.parsedAttrs.instances = {
-      nodes: [{ id: 'n1', modelNodeId: 'm-n1', x: 1, y: 0 }],
+      nodes: [
+        {
+          id: 'n1',
+          modelNodeId: 'm-n1',
+          x: 1,
+          y: 0,
+          attrs: { documentFileId: 'private', diagramStyle: { fillColor: '#ff0000' } },
+        },
+      ],
       edges: [],
     }
 
@@ -219,7 +285,117 @@ describe('useDiagramRealtimeCollab', () => {
     collab.onCanvasMouseLeaveForPointer()
 
     const paths = vi.mocked(apiPost).mock.calls.map(call => String(call[0]))
-    expect(paths.some(path => path.endsWith('/live') || path.endsWith('/pointer'))).toBe(false)
+    expect(paths.some(path => path.endsWith('/pointer'))).toBe(false)
+    const payload = vi.mocked(apiPost).mock.calls.find(([p]) => p.endsWith('/live'))?.[1]
+    expect(payload).toMatchObject({
+      v: 2,
+      kind: 'snapshot-chunk',
+      upsertModelNodes: [{ id: 'm-n1', name: 'Unsaved' }],
+    })
+    expect(payload).toMatchObject({
+      upsertNodes: [{ attrs: { diagramStyle: { fillColor: '#ff0000' } } }],
+    })
+    expect(JSON.stringify(payload)).not.toContain('private')
+  })
+
+  it('queues a new position while the first snapshot is still being sent', async () => {
+    const { collab, state, wrapper } = mountCollab({ isLockHolder: true, epoch: 'epoch' })
+    let finish!: () => void
+    vi.mocked(apiPost).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ success: true, data: {} })
+        })
+    )
+    const canvas = state.value.diagrams[0]!.parsedAttrs.instances
+    canvas.nodes = [{ id: 'n', modelNodeId: 'node', x: 1, y: 0 }]
+    collab.flushLivePushNow()
+    canvas.nodes[0]!.x = 95
+    collab.flushLivePushNow()
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    finish()
+    await nextTick()
+    expect(apiPost).toHaveBeenLastCalledWith(
+      '/diagram-locks/diagram-1/live',
+      expect.objectContaining({
+        baseRevision: 1,
+        seq: 2,
+        upsertNodes: [expect.objectContaining({ x: 95 })],
+      })
+    )
+    wrapper.unmount()
+  })
+
+  it('recovers a missed frame for a second tab, ignores stale epochs and keeps the scene offline', async () => {
+    const { collab, state, wrapper } = mountCollab({ isSpectator: true, epoch: 'epoch' })
+    await nextTick()
+    const snapshot = {
+      nodes: [{ id: 'i', modelNodeId: 'n', x: 5, y: 8 }],
+      edges: [],
+      modelNodes: [{ id: 'n', name: 'New' }],
+      modelLinks: [],
+    }
+    vi.mocked(apiGet).mockResolvedValueOnce({
+      success: true,
+      data: { lockEpoch: 'epoch', revision: 3, snapshot },
+    })
+    const broadcast = (lockEpoch: string) =>
+      collab.handleModelTopicBroadcast({
+        type: 'diagram_live',
+        diagramId: 'diagram-1',
+        actorUserId: 'user-self',
+        instances: { v: 2, lockEpoch, seq: 3, baseRevision: 2, kind: 'patch' },
+      })
+    broadcast('old')
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    broadcast('epoch')
+    await nextTick()
+    expect(collab.liveScene.value).toEqual(snapshot)
+    collab.onConnection(false)
+    expect(collab.liveStatus.value).toBe('reconnecting')
+    expect(collab.liveScene.value).toEqual(snapshot)
+    expect(state.value.nodes).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('does not let an older GET undo a frame received during reconnect', async () => {
+    const { collab, wrapper } = mountCollab({ isSpectator: true, epoch: 'epoch' })
+    await nextTick()
+    let finish!: () => void
+    vi.mocked(apiGet).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({ success: true, data: { revision: 0, lockEpoch: 'epoch', snapshot: null } })
+        })
+    )
+    collab.onConnection(false)
+    collab.onConnection(true)
+    collab.handleModelTopicBroadcast({
+      type: 'diagram_live',
+      diagramId: 'diagram-1',
+      instances: {
+        lockEpoch: 'epoch',
+        seq: 1,
+        baseRevision: 0,
+        v: 2,
+        kind: 'snapshot-chunk',
+        chunkCount: 1,
+        chunkIndex: 0,
+        upsertNodes: [{ id: 'i', modelNodeId: 'n', x: 0, y: 2 }],
+        upsertModelNodes: [{ id: 'n', name: 'Now' }],
+        upsertEdges: [],
+        upsertModelLinks: [],
+        removeNodeIds: [],
+        removeEdgeIds: [],
+        removeModelNodeIds: [],
+        removeModelLinkIds: [],
+      },
+    })
+    finish()
+    await nextTick()
+    expect(collab.liveScene.value?.modelNodes[0]?.name).toBe('Now')
+    wrapper.unmount()
   })
 
   it('posts a patch of changed instances after a spectator is present', async () => {
@@ -334,7 +510,7 @@ describe('useDiagramRealtimeCollab', () => {
   })
 
   it('applies a remote live payload when instances arrive as a JSON string', () => {
-    const { collab, state } = mountCollab({ isSpectator: true })
+    const { collab } = mountCollab({ isSpectator: true })
 
     collab.handleModelTopicBroadcast({
       type: 'diagram_live',
@@ -348,7 +524,7 @@ describe('useDiagramRealtimeCollab', () => {
       }),
     })
 
-    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes[0]).toMatchObject({
+    expect(collab.liveScene.value?.nodes[0]).toMatchObject({
       id: 'n1',
       x: 4,
       y: 5,
@@ -378,10 +554,8 @@ describe('useDiagramRealtimeCollab', () => {
       },
     })
 
-    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes.map(node => node.id)).toEqual([
-      'n1',
-    ])
-    expect(state.value.diagrams[0]?.parsedAttrs.instances.nodes[0]?.x).toBe(9)
+    expect(collab.liveScene.value?.nodes.map(node => node.id)).toEqual(['n1'])
+    expect(collab.liveScene.value?.nodes[0]?.x).toBe(9)
     expect(collab.liveCanvasEpoch.value).toBe(1)
   })
 

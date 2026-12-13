@@ -27,6 +27,10 @@ export const typesMessages = {
       hideInTreeToggle: 'Скрывать элементы этого типа в дереве модели',
       hideInTreeHint:
         'Элементы этого типа не показываются в дереве модели пользователям с ролью ниже админа. При OEF-импорте узлам такого типа по умолчанию проставляется маркер system.hideInTree.',
+      allowDuplicateName: 'Одинаковые имена',
+      allowDuplicateNameToggle: 'Разрешать одинаковые имена у соседних узлов',
+      allowDuplicateNameHint:
+        'Соседи этого типа могут называться одинаково. На узле system.allowDuplicateName перекрывает настройку типа.',
       icon: 'Иконка',
       iconSearchPlaceholder: 'Поиск иконки...',
       iconClear: 'Сбросить',
@@ -189,6 +193,10 @@ export const typesMessages = {
       hideInTreeToggle: 'Hide elements of this type in the model tree',
       hideInTreeHint:
         'Elements of this type are hidden from the model tree for users with a role below admin. OEF import stamps nodes of such types with the system.hideInTree marker by default.',
+      allowDuplicateName: 'Duplicate names',
+      allowDuplicateNameToggle: 'Allow sibling nodes of this type to share a name',
+      allowDuplicateNameHint:
+        'Siblings of this type may share a name. system.allowDuplicateName on a node overrides the type.',
       icon: 'Icon',
       iconSearchPlaceholder: 'Search icon...',
       iconClear: 'Clear',

@@ -3,6 +3,7 @@ import { parseDiagramAttrs, parseLinkAttrs, parseNodeAttrs } from '../modelAttrs
 import type { EditorDiagram, EditorLink, EditorNode } from '../types'
 import {
   applyBatchRemapping,
+  remapOpenIds,
   batchSave,
   buildBatchSaveRequest,
   findBlankNamedBatchNodes,
@@ -332,6 +333,25 @@ describe('useModelBatchSave', () => {
     expect(apiPost).toHaveBeenCalledWith('/models/model%2Fwith%20space/batch-save', request)
   })
 
+  it('keeps edits to a submitted row while assigning its permanent id', () => {
+    const node = createNode({ id: 'temp', _isNew: true })
+    const request = buildBatchSaveRequest([node], [], [])
+    node.name = 'Changed after submit'
+    applyBatchRemapping(
+      { nodeIdMap: { temp: 'real' }, linkIdMap: {}, diagramIdMap: {} },
+      [node],
+      [],
+      [],
+      request
+    )
+    expect(node).toMatchObject({
+      id: 'real',
+      name: 'Changed after submit',
+      _isDirty: true,
+      _isNew: false,
+    })
+  })
+
   it('remaps temporary node, link and diagram ids after successful batch save', () => {
     const nodes = [createNode({ id: 'tmp-node', _isNew: true, _isDirty: true })]
     const links = [
@@ -431,6 +451,22 @@ describe('useModelBatchSave', () => {
     expect(nodes[0]?.updatedAt).toBe('2026-01-01T01:00:00.000Z')
     expect(links[0]?.updatedAt).toBe('2026-01-02T01:00:00.000Z')
     expect(diagrams[0]?.updatedAt).toBe('2026-01-03T01:00:00.000Z')
+  })
+
+  it('keeps the open diagram on the server id after create remap', () => {
+    expect(
+      remapOpenIds(
+        { diagramId: 'tmp-diagram', nodeId: 'tmp-node', modelNodeIds: ['tmp-node', 'kept'] },
+        {
+          nodeIdMap: { 'tmp-node': 'node-real' },
+          diagramIdMap: { 'tmp-diagram': 'diagram-real' },
+        }
+      )
+    ).toEqual({
+      diagramId: 'diagram-real',
+      nodeId: 'node-real',
+      modelNodeIds: ['node-real', 'kept'],
+    })
   })
 
   it('omits attrs on auto-created node updates so type properties stay sync-owned', () => {

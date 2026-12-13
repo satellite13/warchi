@@ -1,12 +1,21 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import MainPanelLayout from '@/components/layout/MainPanelLayout.vue'
 
 const { t } = useI18n()
+const layoutRef = ref<{ setRightCollapsed: (value: boolean) => void } | null>(null)
+
+function setRightCollapsed(value: boolean): void {
+  layoutRef.value?.setRightCollapsed(value)
+}
+
+defineExpose({ setRightCollapsed })
 </script>
 
 <template>
   <MainPanelLayout
+    ref="layoutRef"
     storage-key="warchi:model-editor:workspace"
     :default-left-width="320"
     :default-right-width="360"

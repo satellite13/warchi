@@ -1,4 +1,5 @@
 import type { EditorDiagram, EditorLink, EditorNode, ModelEditorState } from '../types'
+import { parseTypeAttrs } from '@/domain/attrs/notationAttrs'
 import { isDiagramOnlyEdgeModelLinkId, isDiagramOnlyVisualInstance } from './diagramOnlyInstances'
 
 /**
@@ -78,15 +79,27 @@ const issue = (
   severity: SaveAuditSeverity
 ): SaveAuditIssue => ({ id: nextId(), ...partial, severity })
 
+export function nodeAllowsDuplicateName(
+  node: { nodeTypeId: string; parsedAttrs: { system?: Record<string, unknown> } },
+  typeAllows: ReadonlySet<string>
+): boolean {
+  const marker = node.parsedAttrs.system?.allowDuplicateName
+  if (marker === true) return true
+  if (marker === false) return false
+  return typeAllows.has(node.nodeTypeId)
+}
+
 const collectDuplicateNodeNameIssues = (
   nodes: EditorNode[],
   conflictManualIds: ReadonlySet<string>,
-  touchedNodeIds: ReadonlySet<string>
+  touchedNodeIds: ReadonlySet<string>,
+  typeAllows: ReadonlySet<string>
 ): SaveAuditIssue[] => {
   const live = nodes.filter(n => !n._isDeleted && !conflictManualIds.has(n.id))
   const issues: SaveAuditIssue[] = []
   for (const node of live) {
     if (!touchedNodeIds.has(node.id)) continue
+    if (nodeAllowsDuplicateName(node, typeAllows)) continue
     const norm = normalizeName(node.name)
     if (!norm) continue
     const peers = live.filter(
@@ -168,8 +181,21 @@ const autoCreatedIdentity = (node: EditorNode): AutoCreatedIdentity => {
  *  - the full name matches after normalization ("P0860 - QCMS" ~ "p0860 qcms"), or
  *  - it is named after the sync id ("p0860"), or
  *  - it is named after the display-name part ("QCMS", "P0860 - QCMS").
+ *
+ * Only nodes of the same kind can be duplicates: the same nodeTypeId and,
+ * when both nodes bind a notation component in the same notation, the same
+ * component. The sync id counts only when it is the whole name. A ProductID
+ * merely contained in the name is not an identity.
  */
 const autoCreatedMatchesNode = (auto: EditorNode, manual: EditorNode): boolean => {
+  if (auto.nodeTypeId !== manual.nodeTypeId) return false
+  const autoBindings = auto.parsedAttrs.notationComponents ?? {}
+  const manualBindings = manual.parsedAttrs.notationComponents ?? {}
+  for (const notationId of Object.keys(autoBindings)) {
+    const autoComponent = autoBindings[notationId]?.componentId
+    const manualComponent = manualBindings[notationId]?.componentId
+    if (autoComponent && manualComponent && autoComponent !== manualComponent) return false
+  }
   const manualNorm = normalizeForMatch(manual.name)
   if (!manualNorm) return false
   const autoNorm = normalizeForMatch(auto.name)
@@ -177,8 +203,7 @@ const autoCreatedMatchesNode = (auto: EditorNode, manual: EditorNode): boolean =
 
   const autoIdentity = autoCreatedIdentity(auto)
   const manualTokens = tokenSetOf(manual.name)
-  // Match by the sync id ("p0860").
-  if (autoIdentity.id && manualTokens.has(autoIdentity.id)) return true
+  if (autoIdentity.id && manualNorm === autoIdentity.id) return true
 
   // Match by the display name: "QCMS" alone, or "p0860 qcms" (id + name).
   const namePart = autoIdentity.namePart
@@ -396,9 +421,14 @@ export function runModelSaveAudit(state: ModelEditorState): SaveAuditResult {
     liveNodes,
     touchedNodeIds
   )
+  const typeAllowsDuplicateName = new Set(
+    state.nodeTypes
+      .filter(nodeType => parseTypeAttrs(nodeType.attrs ?? null).allowDuplicateName === true)
+      .map(nodeType => nodeType.id)
+  )
   const issues: SaveAuditIssue[] = [
     ...autoConflictIssues,
-    ...collectDuplicateNodeNameIssues(liveNodes, manualIds, touchedNodeIds),
+    ...collectDuplicateNodeNameIssues(liveNodes, manualIds, touchedNodeIds, typeAllowsDuplicateName),
     ...collectDuplicateLinkIssues(liveLinks, touchedLinkIds),
     ...collectTreeCycleIssues(liveNodes, touchedNodeIds),
     ...collectBrokenLinkIssues(state.links, liveNodeIds, touchedLinkIds),

@@ -55,6 +55,7 @@ assert_header() {
 log_info "Checking security headers at $WARCHI_URL/"
 assert_header "Content-Security-Policy" "default-src 'self'"
 assert_header "Content-Security-Policy" "script-src 'self'"
+assert_header "Content-Security-Policy" "worker-src 'self' blob:"
 assert_header "Content-Security-Policy" "object-src 'none'"
 assert_header "X-Frame-Options" "DENY"
 assert_header "X-Content-Type-Options" "nosniff"

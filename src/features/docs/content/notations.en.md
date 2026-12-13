@@ -53,6 +53,7 @@ For each node type you can configure:
 - Default dimensions
 - Icon on the figure
 - A separate **palette icon** in component properties: when set, the palette uses it even if the figure already has an icon; empty — same as the figure
+- **Palette button color**: when set, the button uses it instead of the figure fill. A white fill without this color leaves the button on the accent color
 
 For link types you configure:
 

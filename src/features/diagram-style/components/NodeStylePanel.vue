@@ -532,7 +532,7 @@ function iconConfig() {
 const {
   iconName, iconPlacement, iconWidth, iconHeight, iconInset, iconStrokeColor, iconFillColor,
   nodeShape, label, fillColor, fillOpacity, strokeColor, strokeOpacity, strokeWidth,
-  cornerRadius, cornerCut, opacity, lineStyle, lineDashPattern, labelTemplate, showLabel, labelColor, labelOpacity,
+  cornerRadius, cornerCut, opacity, lineStyle, lineDashPattern, labelTemplate, tooltipTemplate, labelOverflow, showLabel, labelColor, labelOpacity,
   labelFontSize, labelInset, labelAlign, labelVerticalAlign, labelPlacement, labelGap, nodeWidth, nodeHeight, lockTransform, contentInset,
   contentInsetScale,
   nodePortsTop, nodePortsBottom, nodePortsLeft, nodePortsRight,
@@ -629,6 +629,10 @@ watch(() => props.currentDiagramStyle?.labelTemplate, (val) => {
   } else {
     labelTemplate.value = val ?? "";
   }
+});
+watch(() => props.currentDiagramStyle?.tooltipTemplate, (val) => {
+  if (elementType.value !== "node") return;
+  tooltipTemplate.value = val ?? "";
 });
 watch(() => props.currentDiagramStyle?.showLabel, (val) => {
   showLabel.value = val !== false;
@@ -971,6 +975,18 @@ function handleLabelChange(value: string) {
   });
 }
 
+function handleLabelOverflowChange(value: string) {
+  labelOverflow.value = value === "hide" ? "hide" : "grow";
+  resetComponentPreset();
+  if (props.selectedElementId && props.renderer) {
+    const node = props.renderer.getNode(props.selectedElementId);
+    if (node && "labelOverflow" in node) {
+      node.labelOverflow = labelOverflow.value === "hide" ? "hide" : "grow";
+    }
+  }
+  emitNodeStyle();
+}
+
 function handleShowLabelChange(value: boolean) {
   showLabel.value = value;
   resetComponentPreset();
@@ -1098,6 +1114,12 @@ function handleLineDashChange(value: string) {
 
 function handleLabelTemplateChange(value: string) {
   labelTemplate.value = value;
+  resetComponentPreset();
+  emitNodeStyle();
+}
+
+function handleTooltipTemplateChange(value: string) {
+  tooltipTemplate.value = value;
   resetComponentPreset();
   emitNodeStyle();
 }
@@ -1969,6 +1991,16 @@ function handleEdgeEndMarkerFillOpacityChange(value: string) {
                 <LabeledFieldRow :label="t('nodeStyle.showLabel')">
                   <ToggleSwitch :model-value="showLabel" @update:model-value="handleShowLabelChange" />
                 </LabeledFieldRow>
+                <LabeledFieldRow :label="t('nodeStyle.labelOverflow')">
+                  <select
+                    class="form-select form-select--sm"
+                    :value="labelOverflow"
+                    @change="handleLabelOverflowChange(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="grow">{{ t("nodeStyle.labelOverflowGrow") }}</option>
+                    <option value="hide">{{ t("nodeStyle.labelOverflowHide") }}</option>
+                  </select>
+                </LabeledFieldRow>
                 <div class="sp-field">
                   <input class="form-input form-input--sm" :value="label" :placeholder="t('nodeStyle.labelTextPlaceholder')" @input="handleLabelChange(($event.target as HTMLInputElement).value)">
                 </div>
@@ -1981,6 +2013,16 @@ function handleEdgeEndMarkerFillOpacityChange(value: string) {
                     @input="handleLabelTemplateChange(($event.target as HTMLInputElement).value)"
                   >
                   <p class="sp-field__hint sp-field__hint--small">{{ t('diagram.compositeLabelSyntax') }}</p>
+                </div>
+                <div class="sp-field">
+                  <span class="sp-field__label">{{ t("nodeStyle.tooltipTemplate") }}</span>
+                  <input
+                    class="form-input form-input--sm"
+                    :value="tooltipTemplate"
+                    :placeholder="t('diagram.compositeLabelPlaceholder')"
+                    @input="handleTooltipTemplateChange(($event.target as HTMLInputElement).value)"
+                  >
+                  <p class="sp-field__hint sp-field__hint--small">{{ t('nodeStyle.tooltipTemplateHint') }}</p>
                 </div>
                 <LabeledFieldRow :label="t('nodeStyle.color')">
                   <ColorWithAlphaField

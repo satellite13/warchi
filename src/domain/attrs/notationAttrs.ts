@@ -231,6 +231,17 @@ export type DiagramStyle = {
   labelTemplate?: string
   /** When false, do not draw the node label on the canvas. Default: true (absent = show). */
   showLabel?: boolean
+  /**
+   * Centered label behavior when it does not fit the node: 'grow' (default)
+   * enlarges the node, 'hide' keeps the size and skips the overflowing text
+   * (hover tooltips can reveal it). Papirus NodeOptions.labelOverflow.
+   */
+  labelOverflow?: 'grow' | 'hide'
+  /**
+   * Template for the canvas hover tooltip. When absent, the tooltip falls back
+   * to the resolved node label.
+   */
+  tooltipTemplate?: string
   // Composite-only fields
   compositeContent?: CompositeSerializedCComponent
   compositeShapeType?:
@@ -521,6 +532,9 @@ const normalizeDiagramStyle = (value: unknown): DiagramStyle | undefined => {
   if (customScaleSlice) style.customScaleSlice = customScaleSlice
   if (typeof value.labelTemplate === 'string') style.labelTemplate = value.labelTemplate
   if (typeof value.showLabel === 'boolean') style.showLabel = value.showLabel
+  if (value.labelOverflow === 'grow' || value.labelOverflow === 'hide')
+    style.labelOverflow = value.labelOverflow
+  if (typeof value.tooltipTemplate === 'string') style.tooltipTemplate = value.tooltipTemplate
   const compositeContent = normalizeCompositeContent(value.compositeContent)
   if (compositeContent) style.compositeContent = compositeContent
   const allowedCompositeShapes: DiagramStyle['compositeShapeType'][] = [
@@ -635,6 +649,8 @@ export type EntityAttrs = {
   paletteGroup?: number
   /** Иконка палитры; если задана, перекрывает иконку фигуры только в палитре */
   paletteMaterialIcon?: string
+  /** Цвет кнопки в палитре; если задан, перекрывает заливку фигуры */
+  paletteColor?: string
   /** UUID файла markdown-документации */
   documentFileId?: string
 }
@@ -656,6 +672,8 @@ export type TypeAttrs = {
    * служит значением по умолчанию при OEF-импорте (узлы получают system.hideInTree)
    */
   hideInTree?: boolean
+  /** Соседние узлы этого типа могут называться одинаково. */
+  allowDuplicateName?: boolean
   /** System marker (e.g. Directory root type); preserved round-trip */
   system?: TypeSystemAttrs
   /** Legacy system Directory marker companion to `system: true` */
@@ -691,6 +709,10 @@ export const parseEntityAttrs = (attrs: string | null): EntityAttrs => {
       const trimmed = record.paletteMaterialIcon.trim()
       if (trimmed.length > 0) result.paletteMaterialIcon = trimmed
     }
+    if (typeof record.paletteColor === 'string') {
+      const trimmed = record.paletteColor.trim()
+      if (trimmed.length > 0) result.paletteColor = trimmed
+    }
     if (typeof record.documentFileId === 'string' && record.documentFileId.trim().length > 0) {
       result.documentFileId = record.documentFileId.trim()
     }
@@ -724,6 +746,9 @@ export const serializeEntityAttrs = (attrs: EntityAttrs): string => {
     attrs.paletteMaterialIcon.trim().length > 0
   ) {
     result.paletteMaterialIcon = attrs.paletteMaterialIcon.trim()
+  }
+  if (typeof attrs.paletteColor === 'string' && attrs.paletteColor.trim().length > 0) {
+    result.paletteColor = attrs.paletteColor.trim()
   }
   if (typeof attrs.documentFileId === 'string' && attrs.documentFileId.trim().length > 0) {
     result.documentFileId = attrs.documentFileId.trim()
@@ -765,6 +790,9 @@ export const parseTypeAttrs = (attrs: string | null): TypeAttrs => {
     }
     if (record.hideInTree === true) {
       result.hideInTree = true
+    }
+    if (record.allowDuplicateName === true) {
+      result.allowDuplicateName = true
     }
     if (typeof record.icon === 'string' && record.icon.trim().length > 0) {
       result.icon = record.icon.trim()
@@ -819,6 +847,9 @@ export const serializeTypeAttrs = (attrs: TypeAttrs): string => {
   }
   if (attrs.hideInTree === true) {
     result.hideInTree = true
+  }
+  if (attrs.allowDuplicateName === true) {
+    result.allowDuplicateName = true
   }
   if (typeof attrs.icon === 'string' && attrs.icon.trim().length > 0) {
     result.icon = attrs.icon.trim()

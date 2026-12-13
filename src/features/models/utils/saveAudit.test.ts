@@ -416,6 +416,66 @@ describe('applySaveAuditFix', () => {
     const nodes = state.diagrams[0]!.parsedAttrs.instances.nodes
     expect(nodes.map(n => n.id)).toEqual(['i1'])
   })
+
+  it('skips sibling name duplicates when allowDuplicateName is set', () => {
+    const junction = node({
+      id: 'j1',
+      name: 'And',
+      nodeTypeId: 'and-junction',
+      parentNodeId: 'p1',
+      _isNew: true,
+    })
+    const peer = node({
+      id: 'j2',
+      name: 'and',
+      nodeTypeId: 'and-junction',
+      parentNodeId: 'p1',
+    })
+    const allowed = makeState({
+      nodes: [junction, peer],
+      nodeTypes: [
+        { id: 'and-junction', attrs: JSON.stringify({ allowDuplicateName: true }) } as never,
+      ],
+    })
+    expect(
+      runModelSaveAudit(allowed).issues.filter(i => i.kind === 'duplicateNodeName')
+    ).toHaveLength(0)
+
+    junction.parsedAttrs.system = { allowDuplicateName: false }
+    const overridden = makeState({
+      nodes: [junction, peer],
+      nodeTypes: [
+        { id: 'and-junction', attrs: JSON.stringify({ allowDuplicateName: true }) } as never,
+      ],
+    })
+    expect(
+      runModelSaveAudit(overridden).issues.filter(i => i.kind === 'duplicateNodeName')
+    ).toHaveLength(1)
+  })
+
+  it('does not treat a ProductID inside another element name as a duplicate', () => {
+    const auto = autoCreated({
+      id: 'a1',
+      name: 'P0222 - ADDS',
+      nodeTypeId: 'appComponent',
+      parentNodeId: 'p1',
+      parsedAttrs: {
+        ...baseNodeAttrs(),
+        dpc: { kind: 'appProduct', id: 'P0222', autoCreated: true },
+      },
+    })
+    const urlNode = node({
+      id: 'm1',
+      name: 'https://triffle-p0222-otzyvy-capella-b.a.tech/',
+      nodeTypeId: 'appComponent',
+      _isNew: true,
+    })
+    expect(
+      runModelSaveAudit(makeState({ nodes: [auto, urlNode] })).issues.filter(
+        i => i.kind === 'autoCreatedConflict'
+      )
+    ).toHaveLength(0)
+  })
 })
 
 describe('isAutoCreatedNode', () => {

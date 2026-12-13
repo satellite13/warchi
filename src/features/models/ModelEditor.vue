@@ -17,6 +17,9 @@ import MigrateNotationModal from './components/modals/MigrateNotationModal.vue'
 import NoteEditorModal from './components/modals/NoteEditorModal.vue'
 import OefImportReportModal from './components/modals/OefImportReportModal.vue'
 import DiagramImageShareModal from './components/DiagramImageShareModal.vue'
+import ModelDraftRestoreModal from './components/ModelDraftRestoreModal.vue'
+import type { ModelDraftChange } from './utils/modelDraftChanges'
+import { modelDraftChangeKey } from './utils/modelDraftChanges'
 import { SvgExporter, DiagramRenderer, InteractionManager } from '@ngroznykh/papirus'
 import {
   createId,
@@ -27,7 +30,9 @@ import {
 } from './modelAttrs'
 import { isPasteableNodeType, uniquePasteName } from './composables/useNodeClipboard'
 import { createLocalNodeFor } from './composables/useModelTreeOperations'
+import { useModelEditorDiagramMeta } from './composables/useModelEditorDiagramMeta'
 import { hiddenNodeTypeIds, isNodeHiddenInTree } from './utils/treeVisibility'
+import { localEditorNodePath } from './utils/localEditorNodePath'
 import type {
   EditorGraphNeighbor,
   EditorLink,
@@ -72,10 +77,7 @@ import {
   type SaveAuditFix,
   type SaveAuditIssue,
 } from './utils/saveAudit'
-import {
-  createModelEditorDraftSnapshot,
-  saveModelEditorDraft,
-} from './composables/useModelEditorDraft'
+import { createModelEditorDraftSnapshot } from './composables/useModelEditorDraft'
 import { useModelEditorElementStyle } from './composables/useModelEditorElementStyle'
 import { useModelEditorToolbarActions } from './composables/useModelEditorToolbarActions'
 import { useNodeClipboard } from './composables/useNodeClipboard'
@@ -98,6 +100,8 @@ import ModelEditorHeader from './components/ModelEditorHeader.vue'
 import ModelMainPanelLayout from './layout/ModelMainPanelLayout.vue'
 import ModelTreePalettePanel from './components/ModelTreePalettePanel.vue'
 import ModelDiagramCanvas from './components/ModelDiagramCanvas.vue'
+import { commitEdgeTemplatePropertyChanges } from './utils/edgeTemplatePropertiesCommit'
+import { expandStylePanel } from './utils/expandStylePanel'
 import ModelDiagramScopeStatus from './components/ModelDiagramScopeStatus.vue'
 import LayoutPreviewModal from './components/LayoutPreviewModal.vue'
 import LinkReuseModal from './components/LinkReuseModal.vue'
@@ -123,6 +127,20 @@ import SaveAuditModal from './components/SaveAuditModal.vue'
 import SaveToast from '@/components/ui/SaveToast.vue'
 import { compareVersions } from '@/utils/version'
 import { clonePlainDeep } from '@/utils/clonePlainDeep'
+import { useDiagramIntegrityHighlight } from './composables/useDiagramIntegrityHighlight'
+import { groupIntegrityMarkers } from './utils/integrityMarkers'
+import {
+  dedupeIntegrityInstance,
+  realignIntegrityEdge,
+  removeIntegrityEdge,
+  removeIntegrityNode,
+} from './utils/diagramIntegrityRepair'
+import {
+  canOfferIntegrityRepair,
+  integrityCopy,
+  integrityRepairKind,
+  type IntegrityRepairKind,
+} from '@/features/models-validation/diagramIntegrityCopy'
 import { createDiagramHistoryBatcher } from './composables/useDiagramHistoryBatcher'
 import { appendDiagramCaption } from '@/utils/diagramSvgCaption'
 import ValidationScriptsRunModal from '@/features/validation-scripts/components/ValidationScriptsRunModal.vue'
@@ -149,7 +167,10 @@ import type { LazyTreeSearchSelection } from './composables/useLazyTreeSearch'
 import { applyLocalModelDelta } from './utils/applyLocalModelDelta'
 import { applyDefaultCustomPropertyValuesFromAttrs } from '@/domain/attrs/customPropertyValues'
 
+const { currentUser, isAdmin } = useAuth()
 const {
+  draftStatus,
+  editRevision,
   model,
   state,
   isLoading,
@@ -170,6 +191,7 @@ const {
   assignScopedReload,
   discardUnsavedChanges,
   saveChanges,
+  bindOpenSelectionRemap,
   startSave,
   finishSave,
   markNodeDirty,
@@ -193,12 +215,17 @@ const {
   resolveBatchSaveOverwrite,
   dismissBatchSaveConflict,
   pendingModelDraft,
-  applyModelDraft,
-  rejectModelDraft,
+  pendingDraftChanges,
+  draftPromptDismissed,
+  restoreDraftChange,
+  discardDraftChange,
+  dismissDraftPrompt,
+  forgetModelDraft,
+  offerModelDraft,
   scheduleDraftSave,
   persistModelDraft,
   partialStore,
-} = useModelEditor()
+} = useModelEditor(() => currentUser.value?.id ?? null)
 
 const loadedChildrenFor = computed(() => partialStore.store.loadedChildrenFor)
 const childrenPages = computed(() => partialStore.store.childrenPages)
@@ -259,7 +286,6 @@ const modelLiveSyncEnabled = computed(
   () => !!model.value && !isLoading.value && !errorMessage.value
 )
 
-const { currentUser, isAdmin } = useAuth()
 const { hasGrant } = useFeatureGrants()
 const { checkPermission } = usePermissions()
 const { t, locale } = useI18n()
@@ -317,6 +343,18 @@ const {
   beginRequest: () => partialStore.store.beginRequest('selection-node'),
   isRequestCurrent: guard => partialStore.store.isRequestCurrent(guard),
 })
+bindOpenSelectionRemap(
+  () => ({
+    diagramId: selectedDiagramId.value,
+    nodeId: selectedNodeId.value,
+    modelNodeIds: selectedModelNodeIds.value,
+  }),
+  (next: { diagramId: string | null; nodeId: string | null; modelNodeIds: string[] }) => {
+    selectedDiagramId.value = next.diagramId
+    selectedNodeId.value = next.nodeId
+    selectedModelNodeIds.value = next.modelNodeIds
+  }
+)
 const diagramScope = useDiagramScope({
   state,
   selectedDiagramId,
@@ -345,12 +383,12 @@ const scopedReload = useModelScopedReload({
   },
   captureUnsavedDraft: () => {
     if (!model.value || !hasUnsavedChanges.value) return null
-    const snapshot = createModelEditorDraftSnapshot(state.value, model.value)
-    saveModelEditorDraft(model.value.id, snapshot)
+    const snapshot = createModelEditorDraftSnapshot(state.value, model.value, modelDirty.value)
+    persistModelDraft()
     return snapshot
   },
   presentUnsavedDraft: snapshot => {
-    pendingModelDraft.value = snapshot
+    offerModelDraft(snapshot)
   },
   t: key => t(key),
 })
@@ -427,7 +465,60 @@ const { canShare: canShareModel } = useCanShare(model, {
   requiredGrant: () => hasGrant('model.shareAccess'),
 })
 const diagramCanvasRef = ref<InstanceType<typeof ModelDiagramCanvas> | null>(null)
+const workspaceLayoutRef = ref<{ setRightCollapsed: (value: boolean) => void } | null>(null)
+const canvasAreaRef = ref<HTMLElement | null>(null)
 const treePanelRef = ref<InstanceType<typeof ModelTreePalettePanel> | null>(null)
+const focusedDraftToken = ref<string | null>(null)
+const showDraftPrompt = computed(
+  () => !draftPromptDismissed.value && pendingDraftChanges.value.length > 0
+)
+
+function focusDraftChange(change: ModelDraftChange): void {
+  activeRightTab.value = 'properties'
+  if (change.kind === 'diagram') {
+    applyDiagramSelection(change.id)
+    void nextTick(() => treePanelRef.value?.focusDiagram?.(change.id))
+    return
+  }
+  if (change.kind === 'node') {
+    selectedModelLinkId.value = null
+    selectedNodeId.value = change.id
+    selectedModelNodeIds.value = [change.id]
+    void nextTick(() => treePanelRef.value?.focusNode?.(change.id))
+    return
+  }
+  if (change.kind === 'link') {
+    const diagram = state.value.diagrams.find(
+      item =>
+        !item._isDeleted &&
+        item.parsedAttrs.instances.edges.some(edge => edge.modelLinkId === change.id)
+    )
+    if (diagram) applyDiagramSelection(diagram.id)
+    selectedNodeId.value = null
+    selectedModelNodeIds.value = []
+    selectedModelLinkId.value = change.id
+  }
+}
+
+function focusSingleDraftChange(): void {
+  if (draftPromptDismissed.value || isLoading.value) return
+  const changes = pendingDraftChanges.value
+  if (changes.length !== 1) return
+  const change = changes[0]
+  if (!change || !pendingModelDraft.value) return
+  const token = [
+    pendingModelDraft.value.model.id,
+    pendingModelDraft.value.savedAt,
+    modelDraftChangeKey(change),
+  ].join(':')
+  if (focusedDraftToken.value === token) return
+  focusedDraftToken.value = token
+  void nextTick(() => focusDraftChange(change))
+}
+
+watch(pendingDraftChanges, () => {
+  focusSingleDraftChange()
+})
 const showDiagramCopyWizard = ref(false)
 const sourceDiagramIdForCopy = ref('')
 const diagramCopySuccess = ref(false)
@@ -473,6 +564,8 @@ const {
   rulersEnabled,
   lockAnchorsEnabled,
   attachToOutlineEnabled,
+  edgeEditPointsEnabled,
+  floatingStyleEnabled,
   commentsVisible,
   selectionSyncEnabled,
   paletteVisible,
@@ -644,6 +737,7 @@ function onCommentBadgeClick(payload: { targetType: 'node' | 'edge'; instanceId:
 
 /** Несохранённые правки именно открытой диаграммы (canvas + участвующие узлы/связи). */
 const hasUnsavedDiagramChanges = computed(() => {
+  void editRevision?.value
   const diagram = activeDiagram.value
   if (!diagram) return false
   if (diagram._isDirty || diagram._isNew) return true
@@ -668,6 +762,8 @@ const {
   isDiagramReadOnly,
   remoteEditorPointer,
   diagramSpectators,
+  liveScene,
+  liveStatus,
   liveCanvasEpoch,
   onLiveCollaborationGesture,
   scheduleDebouncedLivePush,
@@ -700,6 +796,7 @@ const {
   canInspectDiagramJson,
   isSelectedDiagramPersistedOnServer,
   hasUnsavedDiagramChanges,
+  diagramScopeReady,
   currentUserId: computed(() => currentUser.value?.id ?? null),
   getDiagramRenderer: () => diagramRenderer.value,
   onDiagramCommentEvent: msg => {
@@ -768,8 +865,28 @@ async function handleReloadModelForDiagramLock() {
   })
 }
 
+const displayDiagram = computed(() => {
+  const row = activeDiagram.value
+  const scene = liveScene?.value
+  if (!row || !scene || !diagramLockBlockedByOther.value) return row
+  const instances = { nodes: scene.nodes, edges: scene.edges }
+  return { ...row, parsedAttrs: { ...row.parsedAttrs, instances } }
+})
+const liveLabel = computed(() =>
+  liveStatus?.value
+    ? t(`models.draftSync.${liveStatus.value}`, { name: diagramLockHolderName.value })
+    : ''
+)
 watch(
-  () => activeDiagram.value?.parsedAttrs.instances,
+  [diagramLockBlockedByOther, selectedDiagramId],
+  ([blocked, id], [wasBlocked, previousId]) => {
+    if (wasBlocked && !blocked && !hasUnsavedDiagramChanges.value && id && id === previousId) {
+      void diagramScope.reload(undefined, true)
+    }
+  }
+)
+watch(
+  [() => activeDiagram.value?.parsedAttrs.instances, editRevision, hasUnsavedDiagramChanges],
   () => {
     scheduleDebouncedLivePush()
   },
@@ -1040,6 +1157,15 @@ const canEditSelectedElementStyle = computed(() => {
 const canShowStyleTab = computed(
   () => !!activeDiagram.value && !isDiagramReadOnly.value && canEditSelectedElementStyle.value
 )
+
+function handleFloatingStyleExpand(): void {
+  const next = expandStylePanel({
+    rightCollapsed: true,
+    composite: selectedElementIsComposite.value,
+  })
+  workspaceLayoutRef.value?.setRightCollapsed(next.rightCollapsed)
+  activeRightTab.value = next.tab
+}
 const selectedElementIsComposite = computed(
   () => selectedElementDiagramStyle.value?.nodeShape === 'composite'
 )
@@ -1171,6 +1297,19 @@ const {
     partialStore.store.loadedChildrenFor.has(partialStore.store.scopeKey(scope)),
   ensureChildrenScopeComplete: partialStore.ensureChildrenScopeComplete,
   reconcileMaterializedRows: partialStore.reconcileMaterializedRows,
+})
+
+const {
+  load: loadDiagramTypes,
+  diagramTypeBadges,
+  activeDiagramTypeBadge,
+  paletteAllowedNodeTypeIds,
+} = useModelEditorDiagramMeta({
+  state,
+  activeDiagram,
+  newDiagramNotationId,
+  t: (key, params) => String(t(key, params ?? {})),
+  markDiagramDirty,
 })
 
 const { copied: clipboardNode, copyNode: copyNodeToClipboard, clear: clearNodeClipboard } =
@@ -1675,6 +1814,31 @@ const {
   setUiError,
   t: key => String(t(key)),
 })
+
+/**
+ * Drop с search-hit: узел может ещё не быть в сторе — материализуем путь, затем add.
+ */
+const ensureAndAddExistingNode = async (
+  modelNodeId: string,
+  x: number,
+  y: number,
+  placement?: { centered: true; snapGridSize?: number | null }
+): Promise<void> => {
+  const existing = state.value.nodes.find(item => item.id === modelNodeId && !item._isDeleted)
+  if (!existing) {
+    await lazyTreeSearch.materializeNodePathById(modelNodeId)
+    if (lazyTreeSearch.selectionError.value) {
+      setUiError(lazyTreeSearch.selectionError.value)
+      return
+    }
+    const loaded = state.value.nodes.find(item => item.id === modelNodeId && !item._isDeleted)
+    if (!loaded) {
+      setUiError(t('models.nodeNotFound'))
+      return
+    }
+  }
+  addExistingNodeToDiagram(modelNodeId, x, y, placement)
+}
 
 const handleBindNodeComponent = (componentId: string): void => {
   if (isDiagramReadOnly.value) return
@@ -2243,6 +2407,40 @@ const handleNodePropertyChange = (modelNodeId: string, key: string, value: unkno
   markNodeDirty(node.id)
 }
 
+/**
+ * Edge label-template popover commit: writes every `${placeholder}` value into the
+ * diagram-scoped relation property bag of the edge instance (panel write path) and
+ * records a single undo entry — see commitEdgeTemplatePropertyChanges.
+ */
+const handleEdgeTemplatePropsCommit = (
+  modelLinkId: string,
+  edgeInstanceId: string,
+  changes: Record<string, unknown>
+) => {
+  const diagram = activeDiagram.value
+  if (!diagram || isDiagramReadOnly.value) return
+  if (Object.keys(changes).length === 0) return
+  const link = state.value.links.find(item => item.id === modelLinkId && !item._isDeleted)
+  if (!link) return
+  const notationId = activeNotationId.value
+  if (!notationId) return
+  const relationId = link.parsedAttrs.notationRelations[notationId]?.relationId
+  if (!relationId) return
+  commitEdgeTemplatePropertyChanges({
+    diagramId: diagram.id,
+    diagram: diagram.parsedAttrs,
+    modelLinkId,
+    notationId,
+    relationId,
+    edgeInstanceId,
+    changes,
+    linkAttrsFallback: link.parsedAttrs,
+    markDiagramDirty,
+    recordDiagramHistory,
+    applyEdgeInstanceStyleSnapshot,
+  })
+}
+
 const removeNodesFromCurrentDiagramByInstances = (instanceIds: string[]) => {
   const diagram = activeDiagram.value
   if (!diagram || instanceIds.length === 0) return
@@ -2403,6 +2601,7 @@ const {
   cancelDiagramSwitch,
   requestDiagramSwitch,
   switchDiagramWithoutSave,
+  closeDiagramWithoutSave,
   shouldSkipDeleteHotkey,
   onDeleteKeydown,
 } = useModelEditorEntityDelete({
@@ -2491,6 +2690,12 @@ const selectDiagram = (diagramId: string) => {
     return
   }
   applyDiagramSelection(diagramId)
+}
+
+/** Открытие из дерева / search-hit: выходим из режима списка hits. */
+const handleOpenDiagramFromTree = (diagramId: string) => {
+  lazyTreeSearchQuery.value = ''
+  selectDiagram(diagramId)
 }
 
 const {
@@ -2707,6 +2912,8 @@ const { handleToolbarAction } = useModelEditorToolbarActions({
   alignEnabled,
   rulersEnabled,
   attachToOutlineEnabled,
+  edgeEditPointsEnabled,
+  floatingStyleEnabled,
   commentsVisible,
   autoLinkInGroups,
   lockAnchorsEnabled,
@@ -2725,6 +2932,7 @@ const { handleToolbarAction } = useModelEditorToolbarActions({
   openValidationScriptsModal,
   hasUnsavedChanges,
   requestDiagramSwitch,
+  closeDiagramWithoutSave,
   selectedModelNodeIds,
   selectedInstanceIds,
   selectedModelLinkId,
@@ -2749,6 +2957,176 @@ const routeNodeId = computed(() =>
 const routeLinkId = computed(() =>
   typeof route.query.linkId === 'string' ? route.query.linkId : ''
 )
+const routeIntegrity = computed(() => route.query.integrity === '1')
+const routeIntegrityInstance = computed(() =>
+  typeof route.query.integrityInstance === 'string' ? route.query.integrityInstance : null
+)
+const integrityModeActive = computed(
+  () => routeIntegrity.value && routeDiagramId.value === (selectedDiagramId.value ?? '')
+)
+const integrityHighlight = useDiagramIntegrityHighlight({
+  modelId: routeModelId,
+  diagramId: selectedDiagramId,
+  enabled: integrityModeActive,
+  focusInstanceId: routeIntegrityInstance,
+})
+type IntegrityPopoverState = {
+  instanceId: string
+  lines: string[]
+  repair: Exclude<IntegrityRepairKind, 'none'> | null
+}
+const integrityPopover = ref<IntegrityPopoverState | null>(null)
+
+function repairKindForCodes(codes: string[]): IntegrityRepairKind {
+  const kinds = codes.map(integrityRepairKind)
+  if (kinds.includes('remove-node')) return 'remove-node'
+  if (kinds.includes('remove-edge')) return 'remove-edge'
+  if (kinds.includes('realign-edge')) return 'realign-edge'
+  if (kinds.includes('dedupe-instance')) return 'dedupe-instance'
+  return 'none'
+}
+
+function openIntegrityPopover(instanceId: string, targetType: 'node' | 'edge'): void {
+  focusCommentInstance(instanceId, targetType)
+  const nodeIds = new Set(
+    (activeDiagram.value?.parsedAttrs.instances.nodes ?? []).map(node => node.id)
+  )
+  const marker = groupIntegrityMarkers(integrityHighlight.issues.value, nodeIds).find(
+    item => item.instanceId === instanceId
+  )
+  if (!marker) {
+    integrityPopover.value = null
+    return
+  }
+  const kind = repairKindForCodes(marker.codes)
+  const offer = canOfferIntegrityRepair({
+    readOnly: isDiagramReadOnly.value,
+    navigationOnly: diagramNavigationOnlyMode.value,
+  })
+  let repair: IntegrityPopoverState['repair'] = null
+  if (offer && (kind === 'remove-node' || kind === 'remove-edge' || kind === 'dedupe-instance')) {
+    repair = kind
+  } else if (offer && kind === 'realign-edge' && activeDiagram.value) {
+    const edge = activeDiagram.value.parsedAttrs.instances.edges.find(item => item.id === instanceId)
+    const link = state.value.links.find(item => item.id === edge?.modelLinkId && !item._isDeleted)
+    const plain = clonePlainDeep(activeDiagram.value.parsedAttrs)
+    if (
+      edge &&
+      link &&
+      realignIntegrityEdge(plain, instanceId, { sourceId: link.sourceId, targetId: link.targetId })
+    ) {
+      repair = 'realign-edge'
+    }
+  }
+  integrityPopover.value = {
+    instanceId,
+    lines: marker.codes.map(code => integrityCopy(code, t, code).title),
+    repair,
+  }
+}
+
+function applyIntegrityRepair(): void {
+  const pop = integrityPopover.value
+  const diagram = activeDiagram.value
+  if (!pop?.repair || !diagram) return
+  if (
+    !canOfferIntegrityRepair({
+      readOnly: isDiagramReadOnly.value,
+      navigationOnly: diagramNavigationOnlyMode.value,
+    })
+  ) {
+    return
+  }
+  const before = clonePlainDeep(diagram.parsedAttrs)
+  let next: DiagramAttrs | null
+  if (pop.repair === 'remove-node') next = removeIntegrityNode(before, pop.instanceId)
+  else if (pop.repair === 'remove-edge') next = removeIntegrityEdge(before, pop.instanceId)
+  else if (pop.repair === 'dedupe-instance') next = dedupeIntegrityInstance(before, pop.instanceId)
+  else {
+    const edge = before.instances.edges.find(item => item.id === pop.instanceId)
+    const link = state.value.links.find(item => item.id === edge?.modelLinkId && !item._isDeleted)
+    if (!link) return
+    next = realignIntegrityEdge(before, pop.instanceId, {
+      sourceId: link.sourceId,
+      targetId: link.targetId,
+    })
+  }
+  if (!next) return
+  const restored = clonePlainDeep(before)
+  const repaired = next
+  executeDiagramHistoryCommand({
+    execute: () => {
+      diagram.parsedAttrs = repaired
+      if (pop.repair === 'realign-edge') {
+        const edge = repaired.instances.edges.find(item => item.id === pop.instanceId)
+        if (edge) {
+          diagramCanvasRef.value?.applyIntegrityEdgeEndpoints(
+            edge.id,
+            edge.sourceInstanceId,
+            edge.targetInstanceId
+          )
+        } else {
+          diagramCanvasRef.value?.dropIntegrityEdge(pop.instanceId)
+        }
+      }
+      markDiagramDirty(diagram.id)
+    },
+    undo: () => {
+      diagram.parsedAttrs = clonePlainDeep(restored)
+      if (pop.repair === 'realign-edge') {
+        const previous = restored.instances.edges.find(edge => edge.id === pop.instanceId)
+        if (previous) {
+          diagramCanvasRef.value?.applyIntegrityEdgeEndpoints(
+            previous.id,
+            previous.sourceInstanceId,
+            previous.targetInstanceId
+          )
+        }
+      }
+      markDiagramDirty(diagram.id)
+    },
+  })
+  integrityPopover.value = null
+}
+
+const integrityCanvasMarkers = computed(() => {
+  if (!integrityModeActive.value) return []
+  const nodeIds = new Set(
+    (activeDiagram.value?.parsedAttrs.instances.nodes ?? []).map(node => node.id)
+  )
+  return groupIntegrityMarkers(integrityHighlight.issues.value, nodeIds).map(marker => ({
+    instanceId: marker.instanceId,
+    targetType: marker.targetType,
+    level: marker.level,
+    title: marker.codes.map(code => integrityCopy(code, t, code).title).join('\n'),
+  }))
+})
+
+let focusedIntegrityInstance: string | null = null
+const focusIntegrityInstance = (): void => {
+  const instanceId = routeIntegrityInstance.value
+  const diagram = activeDiagram.value
+  if (!instanceId || !diagram || focusedIntegrityInstance === instanceId) return
+  if (!integrityHighlight.issues.value.some(issue => issue.instanceId === instanceId)) return
+  const isNode = diagram.parsedAttrs.instances.nodes.some(node => node.id === instanceId)
+  const isEdge = diagram.parsedAttrs.instances.edges.some(edge => edge.id === instanceId)
+  if (!isNode && !isEdge) return
+  focusedIntegrityInstance = instanceId
+  focusCommentInstance(instanceId, isNode ? 'node' : 'edge')
+  openIntegrityPopover(instanceId, isNode ? 'node' : 'edge')
+}
+
+watch(selectedDiagramId, diagramId => {
+  if (route.query.integrity !== '1' || !routeDiagramId.value) return
+  if (diagramId === routeDiagramId.value) return
+  integrityHighlight.clear()
+  integrityPopover.value = null
+  const query = { ...route.query }
+  delete query.integrity
+  delete query.integrityInstance
+  void router.replace({ query })
+})
+
 const applyRouteDiagramSelection = (diagramId: string): void => {
   if (!diagramId) return
   const target = state.value.diagrams.find(
@@ -2756,6 +3134,9 @@ const applyRouteDiagramSelection = (diagramId: string): void => {
   )
   if (!target) return
   applyDiagramSelection(target.id)
+  if (route.query.integrity === '1') {
+    void integrityHighlight.load().then(() => focusIntegrityInstance())
+  }
 }
 const applyRouteNodeSelection = (nodeId: string): void => {
   if (!nodeId) return
@@ -2768,6 +3149,15 @@ const applyRouteLinkSelection = (linkId: string): void => {
 }
 const routeTreeFocusLoading = ref(false)
 const routeTreeFocusError = ref<string | null>(null)
+const resolveTreeNodePath = async (
+  nodeId: string,
+  isCurrent: () => boolean
+): Promise<string[]> => {
+  const localPath = localEditorNodePath(state.value.nodes, nodeId, treeRootNodeId.value)
+  if (localPath) return localPath
+  const result = await lazyTreeSearch.selectHit({ kind: 'node', id: nodeId }, isCurrent)
+  return result.nodePath
+}
 const focusRouteDiagramInTree = async (
   diagramId: string,
   isCurrent: () => boolean
@@ -2788,10 +3178,7 @@ const focusRouteDiagramInTree = async (
       diagramId,
       nodeId: target.nodeId,
       treeRootNodeId: treeRootNodeId.value,
-      selectHit: async (nodeId, isCurrent) => {
-        const result = await lazyTreeSearch.selectHit({ kind: 'node', id: nodeId }, isCurrent)
-        return result.nodePath
-      },
+      selectHit: resolveTreeNodePath,
       waitForRender: nextTick,
       expandPath: path => treePanelRef.value?.expandPath?.(path),
       focusDiagram: (id, guard) => treePanelRef.value?.focusDiagram?.(id, guard),
@@ -2820,10 +3207,7 @@ const focusRouteNodeInTree = async (
       diagramId: nodeId,
       nodeId,
       treeRootNodeId: treeRootNodeId.value,
-      selectHit: async (id, guard) => {
-        const result = await lazyTreeSearch.selectHit({ kind: 'node', id }, guard)
-        return result.nodePath
-      },
+      selectHit: resolveTreeNodePath,
       waitForRender: nextTick,
       expandPath: path => treePanelRef.value?.expandPath?.(path),
       focusDiagram: (id, guard) => treePanelRef.value?.focusNode?.(id, guard),
@@ -2864,6 +3248,7 @@ let pendingRoute: RouteLocationRaw | null = null
 
 const confirmLeave = () => {
   showLeaveDialog.value = false
+  forgetModelDraft()
   allowLeave.value = true
   if (pendingRoute) {
     const next = pendingRoute
@@ -2903,21 +3288,20 @@ const onHistoryShortcutCapture = (event: KeyboardEvent) => {
 }
 
 const onBeforeUnload = (event: BeforeUnloadEvent) => {
+  // An undo can also leave a pending removal with no dirty rows.
+  persistModelDraft()
   if (hasUnsavedChanges.value) {
-    // Синхронный флаш черновика: debounce 800 мс не должен успеть «пропустить» закрытие.
-    persistModelDraft()
     event.preventDefault()
   }
 }
 
 const onPageHide = (): void => {
   // pagehide — более надёжный момент на мобильных (iOS Safari), где beforeunload может не прийти.
-  if (hasUnsavedChanges.value) {
-    persistModelDraft()
-  }
+  persistModelDraft()
 }
 
 onMounted(async () => {
+  void loadDiagramTypes()
   await loadModel()
   applyCurrentDiagramNavigation()
   scheduleFetchDocumentsFromApi()
@@ -2955,6 +3339,10 @@ onBeforeUnmount(() => {
   <MainLayout>
     <template #header>
       <ModelEditorHeader
+        :canvas-element="canvasAreaRef"
+        :draft-status="draftStatus"
+        :live-status="liveLabel"
+        :live-state="liveStatus"
         :has-unsaved-changes="hasUnsavedChanges"
         :can-save="!isSaving && !isDiagramReadOnly && !lockLost"
         :toolbar-locked="isSaving"
@@ -2973,6 +3361,7 @@ onBeforeUnmount(() => {
         :navigation-only-mode="diagramNavigationOnlyMode"
         :diagram-name="activeDiagram?.name ?? ''"
         :diagram-version="activeDiagram?.version ?? ''"
+        :diagram-type-badge="activeDiagramTypeBadge"
         :notation-name="activeDiagram ? activeDiagramNotationName : ''"
         :notation-id="activeDiagram?.notationId ?? ''"
         :notation-version="activeDiagram ? activeDiagramNotationVersion : ''"
@@ -3022,12 +3411,13 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <ModelMainPanelLayout>
+      <ModelMainPanelLayout ref="workspaceLayoutRef">
         <template #left>
           <ModelTreePalettePanel
             ref="treePanelRef"
             :nodes="treeVisibleNodes"
             :diagrams="state.diagrams"
+            :diagram-type-badges="diagramTypeBadges"
             :node-types="state.nodeTypes"
             :tree-root-node-id="treeRootNodeId"
             :root-locked="treeRootLocked"
@@ -3066,7 +3456,7 @@ onBeforeUnmount(() => {
             @load-children="partialStore.loadChildren"
             @load-next-children-page="partialStore.loadNextChildrenPage"
             @toggle-sync-selection="toggleSelectionSync"
-            @open-diagram="selectDiagram"
+            @open-diagram="handleOpenDiagramFromTree"
             @create-folder="openCreateFolder"
             @create-node="openCreateRegularNode"
             @delete-node="deleteNodeFromTree"
@@ -3082,17 +3472,17 @@ onBeforeUnmount(() => {
           />
         </template>
 
-        <div class="model-canvas-area">
+        <div ref="canvasAreaRef" class="model-canvas-area">
           <ModelDiagramCanvas
             v-if="!activeDiagram || diagramScopeReady"
             :key="activeDiagram?.id ?? 'none'"
             ref="diagramCanvasRef"
-            :active-diagram="activeDiagram"
+            :active-diagram="displayDiagram"
             :read-only="isDiagramReadOnly"
             :diagram-dirty="Boolean(activeDiagram?._isDirty)"
             :navigation-only-mode="diagramNavigationOnlyMode"
-            :nodes="state.nodes"
-            :links="state.links"
+            :nodes="diagramLockBlockedByOther && liveScene ? liveScene.modelNodes : state.nodes"
+            :links="diagramLockBlockedByOther && liveScene ? liveScene.modelLinks : state.links"
             :relations="state.relations"
             :components="state.components"
             :node-types="state.nodeTypes"
@@ -3104,15 +3494,25 @@ onBeforeUnmount(() => {
             :align-enabled="alignEnabled"
             :rulers-enabled="rulersEnabled"
             :palette-visible="!isDiagramReadOnly && paletteVisible"
+            :palette-allowed-node-type-ids="paletteAllowedNodeTypeIds"
             :auto-link-in-groups="autoLinkInGroups"
             :lock-anchors-enabled="lockAnchorsEnabled"
             :attach-to-outline-enabled="attachToOutlineEnabled"
+            :edge-edit-points-enabled="edgeEditPointsEnabled"
+            :floating-style-enabled="floatingStyleEnabled"
             :remote-editor-pointer="remoteEditorPointer"
             :live-canvas-epoch="liveCanvasEpoch"
             :comments-visible="commentsSurfaceVisible"
             :comment-counts-by-instance="commentBadgeCounts"
             :comment-unresolved-counts-by-instance="commentBadgeUnresolvedCounts"
             @comment-badge-click="onCommentBadgeClick"
+            :integrity-markers="integrityCanvasMarkers"
+            :integrity-popover="integrityPopover"
+            @integrity-marker-click="
+              openIntegrityPopover($event.instanceId, $event.targetType)
+            "
+            @integrity-repair="applyIntegrityRepair"
+            @integrity-popover-close="integrityPopover = null"
             :diagram-live-broadcast-enabled="isDiagramLockHolder"
             :on-remote-pointer-track="onCanvasMouseMoveForPointer"
             :on-remote-pointer-leave="onCanvasMouseLeaveForPointer"
@@ -3138,7 +3538,7 @@ onBeforeUnmount(() => {
             @create-node-from-component="createNodeFromPaletteComponent"
             @create-note="createDiagramNote"
             @create-container="createDiagramContainer"
-            @add-existing-node="addExistingNodeToDiagram"
+            @add-existing-node="ensureAndAddExistingNode"
             @place-existing-model-link="placeTraceLinkOnDiagram"
             @connect-nodes="startConnectNodes"
             @connect-node-to-edge="connectNodeToEdge"
@@ -3151,6 +3551,7 @@ onBeforeUnmount(() => {
             @find-in-tree="handleFindInTree"
             @node-label-change="handleNodeLabelChange"
             @node-property-change="handleNodePropertyChange"
+            @edge-template-props-commit="handleEdgeTemplatePropsCommit"
             @request-delete-node-from-diagram="handleRequestDeleteNodeFromDiagram"
             @request-edit-note="openNoteEditor"
             @request-delete-link="handleRequestDeleteLink"
@@ -3158,6 +3559,11 @@ onBeforeUnmount(() => {
             @canvas-context-change="handleCanvasContextChange"
             @live-collaboration-gesture="onLiveCollaborationGesture"
             @palette-visible-change="paletteVisible = $event"
+            @floating-style-change="handleDiagramElementStyleChange"
+            @floating-restore-style="restoreStyleFromNotation"
+            @floating-label-change="handleNodeLabelChange"
+            @floating-bind-component="handleBindNodeComponent"
+            @floating-expand="handleFloatingStyleExpand"
             @open-diagram="selectDiagram"
             @open-document="handleOpenDocumentFromBadge"
           />
@@ -3533,15 +3939,14 @@ onBeforeUnmount(() => {
     @confirm="confirmLeave"
   />
 
-  <ConfirmModal
-    v-if="pendingModelDraft"
-    :title="t('models.draftTitle')"
-    :message="t('models.draftRestoreMessage')"
-    :cancel-label="t('models.draftUseServer')"
-    :confirm-label="t('models.draftRestore')"
-    max-width="460px"
-    @close="rejectModelDraft"
-    @confirm="applyModelDraft"
+  <ModelDraftRestoreModal
+    v-if="showDraftPrompt && pendingModelDraft"
+    :model-name="model?.name || pendingModelDraft.model.name"
+    :saved-at="pendingModelDraft.savedAt"
+    :changes="pendingDraftChanges"
+    @close="dismissDraftPrompt"
+    @restore="restoreDraftChange"
+    @discard="discardDraftChange"
   />
 
   <DiagramJsonModal

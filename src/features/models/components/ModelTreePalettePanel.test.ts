@@ -1399,6 +1399,9 @@ describe('ModelTreePalettePanel search', () => {
     ).toBe(false)
 
     await wrapper.get('[data-tree-search-hit-id="diagram-hit"] button').trigger('click')
+    // Diagram select is deferred so dblclick can open before the hit unmounts.
+    expect(wrapper.emitted('selectSearchHit')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(280)
     expect(wrapper.emitted('selectSearchHit')?.at(-1)).toEqual([
       {
         kind: 'diagram',
@@ -1407,6 +1410,71 @@ describe('ModelTreePalettePanel search', () => {
         pathNames: ['Apps', 'Diagrams', 'Simple BPMN'],
       },
     ])
+  })
+
+  it('opens a diagram from a search hit on double-click without requiring select first', async () => {
+    const wrapper = mountPanel({
+      nodes: [],
+      searchHits: [
+        {
+          kind: 'diagram',
+          id: 'diagram-hit',
+          name: 'Simple BPMN',
+          pathNames: ['Apps', 'Diagrams', 'Simple BPMN'],
+        },
+      ],
+    })
+    await flushTree(wrapper)
+    await wrapper.get('.search-input').setValue('bpmn')
+    await vi.advanceTimersByTimeAsync(200)
+    await flushTree(wrapper)
+
+    const button = wrapper.get('[data-tree-search-hit-id="diagram-hit"] button')
+    // Real dblclick: click → click → dblclick; deferred select must be cancelled.
+    await button.trigger('click')
+    await button.trigger('click')
+    await button.trigger('dblclick')
+    expect(wrapper.emitted('openDiagram')).toEqual([['diagram-hit']])
+    await vi.advanceTimersByTimeAsync(280)
+    expect(wrapper.emitted('selectSearchHit')).toBeUndefined()
+  })
+
+  it('starts a model-node drag from a search hit that is not yet materialized', async () => {
+    const setData = vi.fn()
+    const setDragImage = vi.fn()
+    const wrapper = mountPanel({
+      nodes: [],
+      searchHits: [
+        {
+          kind: 'node',
+          id: 'remote-node',
+          name: 'Remote Service',
+          nodeTypeId: 'nt1',
+          pathNames: ['Apps', 'Remote Service'],
+        },
+        {
+          kind: 'diagram',
+          id: 'diagram-hit',
+          name: 'Simple BPMN',
+        },
+      ],
+    })
+    await flushTree(wrapper)
+    await wrapper.get('.search-input').setValue('remote')
+    await vi.advanceTimersByTimeAsync(200)
+    await flushTree(wrapper)
+
+    const nodeRow = wrapper.get('[data-tree-search-hit-id="remote-node"] .tree-node__row')
+    expect(nodeRow.attributes('draggable')).toBe('true')
+    await nodeRow.trigger('dragstart', {
+      dataTransfer: { setData, setDragImage, types: [] },
+    })
+    expect(setData).toHaveBeenCalledWith('application/x-model-node-id', 'remote-node')
+    expect(setData).toHaveBeenCalledWith('text/plain', 'node:remote-node')
+    expect(wrapper.emitted('selectSearchHit')).toBeUndefined()
+
+    const diagramRow = wrapper.get('[data-tree-search-hit-id="diagram-hit"] .tree-node__row')
+    expect(diagramRow.attributes('draggable')).toBe('false')
   })
 
   it('keeps search loading/error/retry local and caps only rendered server rows', async () => {

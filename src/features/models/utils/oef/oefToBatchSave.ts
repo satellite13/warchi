@@ -58,6 +58,22 @@ export {
 /** Depth cap for folder path resolution — guards against parent cycles in editor state. */
 const MAX_DIRECTORY_PATH_DEPTH = 64
 
+/**
+ * Exporter marker property resolved to a real warchi node/link id. It reaches the
+ * draft to force a merge into that target node/link (see oefEntityReuse); it must
+ * NOT be persisted as a custom property or into attrs.oef.properties.
+ */
+const WARCHI_TARGET_ID_PROPERTY = 'warchi:targetId'
+
+function stripWarchiMarker(
+  properties?: Record<string, string>
+): Record<string, string> | undefined {
+  if (!properties || !(WARCHI_TARGET_ID_PROPERTY in properties)) return properties
+  const rest: Record<string, string> = { ...properties }
+  delete rest[WARCHI_TARGET_ID_PROPERTY]
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
 const DEFAULT_NOTE_DIAGRAM_STYLE = {
   nodeShape: 'rectangle',
   fillColor: '#fff9c4',
@@ -92,6 +108,7 @@ export type OefImportBuildWarningCode =
   | 'linkMatchedIgnoringLabel'
   | 'directoryMatchAmbiguous'
   | 'nodeAutoMergedFromDecision'
+  | 'linkAutoMergedFromDecision'
   | 'parallelLinkSkipped'
 
 export type OefImportBuildWarning = {
@@ -159,8 +176,15 @@ function makeDirectoryAttrs(
   syncedAt?: string
 ): string {
   const parsed = parseNodeAttrs(null)
-  const hasProps = Object.keys(properties).length > 0
-  const oef = { properties, ...(entityId ? { entityId } : {}), ...(syncedAt ? { syncedAt } : {}) }
+  // The exporter marker warchi:targetId is consumed by the reuse matcher and must
+  // not leak into persisted folder attrs (same as element properties).
+  const strippedProps = stripWarchiMarker(properties) ?? {}
+  const hasProps = Object.keys(strippedProps).length > 0
+  const oef = {
+    properties: strippedProps,
+    ...(entityId ? { entityId } : {}),
+    ...(syncedAt ? { syncedAt } : {}),
+  }
   return serializeNodeAttrs({
     ...parsed,
     treeOrder,
@@ -517,7 +541,11 @@ export async function buildOefBatchSaveRequest(
         if (resolution.action === 'update') {
           const existing = existingNodeById.get(existingId)
           if (existing) {
-            const mergedProps = { ...existing.parsedAttrs.oef?.properties, ...dir.properties }
+            // The exporter marker must not leak into persisted folder attrs.
+            const mergedProps = {
+              ...existing.parsedAttrs.oef?.properties,
+              ...(stripWarchiMarker(dir.properties) ?? {}),
+            }
             const nextAttrs = {
               ...existing.parsedAttrs,
               oef: {
@@ -593,6 +621,10 @@ export async function buildOefBatchSaveRequest(
       continue
     }
 
+    // The exporter marker warchi:targetId is consumed by the reuse matcher and must
+    // not leak into persisted properties.
+    const nodeProps = stripWarchiMarker(node.properties)
+
     const typeSchema = params.nodeTypeCustomPropertiesById?.[mapped.nodeTypeId] ?? []
     const componentSchema = params.componentCustomPropertiesById?.[mapped.componentId] ?? []
 
@@ -604,7 +636,7 @@ export async function buildOefBatchSaveRequest(
         const existingComponentValues =
           existing.parsedAttrs.componentProperties[params.notationId]?.[mapped.componentId] ?? {}
         const merged = mergeOefPropertiesIntoBuckets({
-          oefProperties: node.properties ?? {},
+          oefProperties: nodeProps ?? {},
           typeDefaults: existing.parsedAttrs.typeProperties,
           componentDefaults: existingComponentValues,
           typeSchema,
@@ -641,7 +673,7 @@ export async function buildOefBatchSaveRequest(
             },
           },
           oef: {
-            properties: { ...existing.parsedAttrs.oef?.properties, ...node.properties },
+            properties: { ...existing.parsedAttrs.oef?.properties, ...nodeProps },
             // Do not overwrite an identity from a previous import: a node may be the
             // merge target of several OEF entities (dup-merge decisions).
             entityId: existing.parsedAttrs.oef?.entityId ?? node.sourceElementId,
@@ -673,7 +705,7 @@ export async function buildOefBatchSaveRequest(
     const typeDefaults = params.nodeTypePropertyDefaultsById?.[mapped.nodeTypeId] ?? {}
     const componentDefaults = params.componentPropertyDefaultsById?.[mapped.componentId] ?? {}
     const merged = mergeOefPropertiesIntoBuckets({
-      oefProperties: node.properties ?? {},
+      oefProperties: nodeProps ?? {},
       typeDefaults,
       componentDefaults,
       typeSchema,
@@ -712,7 +744,7 @@ export async function buildOefBatchSaveRequest(
       merged.componentValues,
       {
         entityId: node.sourceElementId,
-        properties: node.properties ?? {},
+        properties: nodeProps ?? {},
       },
       syncedAt
     )
@@ -772,6 +804,8 @@ export async function buildOefBatchSaveRequest(
 
     const linkResolution = matchResult.links[link.sourceRelationshipId]
     const relationSchema = params.relationCustomPropertiesById?.[mapped.relationId] ?? []
+    // The exporter marker warchi:targetId is consumed by the reuse matcher; don't persist it.
+    const linkProps = stripWarchiMarker(link.properties)
 
     if (linkResolution?.action === 'reuse' && linkResolution.id) {
       linkTempBySourceRelationshipId.set(link.sourceRelationshipId, linkResolution.id)
@@ -785,7 +819,7 @@ export async function buildOefBatchSaveRequest(
         const existingRelationValues =
           existing.parsedAttrs.relationProperties[params.notationId]?.[mapped.relationId] ?? {}
         const merged = mergeOefPropertiesIntoRelationValues({
-          oefProperties: link.properties ?? {},
+          oefProperties: linkProps ?? {},
           relationDefaults: existingRelationValues,
           relationSchema,
           entityId: link.sourceRelationshipId,
@@ -887,7 +921,7 @@ export async function buildOefBatchSaveRequest(
     const tempId = makeStableTempId('oef-link', link.sourceRelationshipId, usedIds)
     const relationDefaults = params.relationPropertyDefaultsById?.[mapped.relationId] ?? {}
     const merged = mergeOefPropertiesIntoRelationValues({
-      oefProperties: link.properties ?? {},
+      oefProperties: linkProps ?? {},
       relationDefaults,
       relationSchema,
       entityId: link.sourceRelationshipId,

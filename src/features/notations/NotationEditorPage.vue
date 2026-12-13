@@ -303,6 +303,7 @@ const { gridVisible, miniMapVisible, snapEnabled, alignEnabled, rulersEnabled } 
   useNotationToolbarState(userId)
 
 const diagramRef = ref<InstanceType<typeof NotationDiagramCanvas> | null>(null)
+const canvasAreaRef = ref<HTMLElement | null>(null)
 const canUndo = ref(false)
 const canRedo = ref(false)
 
@@ -903,6 +904,7 @@ onBeforeUnmount(() => {
   <MainLayout>
     <template #header>
       <NotationEditorHeader
+        :canvas-element="canvasAreaRef"
         :has-unsaved-changes="hasUnsavedChanges"
         :notation-name="notation?.name"
         :notation-version="notation?.version"
@@ -938,7 +940,7 @@ onBeforeUnmount(() => {
             />
           </template>
           <template #default>
-            <div class="notation-canvas-area">
+            <div ref="canvasAreaRef" class="notation-canvas-area">
               <NotationDiagramCanvas
                 ref="diagramRef"
                 v-if="!isLoading"

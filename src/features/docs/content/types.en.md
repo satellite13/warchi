@@ -18,6 +18,7 @@ A node type defines the **component semantics** (what the entity is), while visu
 | Icon (`icon`) | SVG icon of the type. Used in palette/lists for faster visual identification |
 | Default directory path (`defaultDirectoryPath`) | Default folder path suggested for placing/structuring component instances of this type |
 | Hide in tree (`hideInTree`) | Elements of this type are omitted from the model tree and from search for roles below admin. An admin still sees them, with a marker. The marker can be cleared on a single node |
+| Duplicate names (`allowDuplicateName`) | Sibling nodes of this type may share a name. Without the flag, save refuses a second node of the same name in one folder. `system.allowDuplicateName` on a single node overrides the type |
 
 ### Creating a Node Type
 

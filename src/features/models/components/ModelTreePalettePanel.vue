@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useVirtualizer } from "@tanstack/vue-virtual"
+import { ownsEditorLease } from "@/api/editorSession"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue"
 import { useI18n } from "vue-i18n"
 import { DEFAULT_ENTITY_ICONS } from "@/config/iconOptions"
@@ -65,6 +66,7 @@ const props = withDefaults(
     treeFocusError?: string | null
     /** В буфере есть узел для вставки (пункт «Вставить» в row-menu папок). */
     clipboardAvailable?: boolean
+    diagramTypeBadges?: Map<string, string>
   }>(),
   {
     treeRootNodeId: null,
@@ -86,6 +88,7 @@ const props = withDefaults(
     isAdminUser: false,
     hiddenNodeIds: undefined,
     clipboardAvailable: false,
+    diagramTypeBadges: undefined,
   }
 )
 
@@ -124,7 +127,7 @@ function diagramLockFor(id: string): DiagramLockStatusResponse | null {
 }
 
 function diagramLockBadgeTitle(lock: DiagramLockStatusResponse): string {
-  const mine = props.currentUserId && lock.lockedByUserId === props.currentUserId
+  const mine = isDiagramLockedByCurrentUser(lock.diagramId)
   if (mine) return t("models.diagramLockBadgeYou")
   return t("models.diagramLockBadgeOther", { name: lock.lockedByDisplay || "—" })
 }
@@ -132,7 +135,8 @@ function diagramLockBadgeTitle(lock: DiagramLockStatusResponse): string {
 function isDiagramLockedByCurrentUser(diagramId: string): boolean {
   const lock = diagramLockFor(diagramId)
   if (!lock || !props.currentUserId) return false
-  return lock.lockedByUserId === props.currentUserId
+  return lock.lockedByUserId === props.currentUserId &&
+    (!lock.lockEpoch || ownsEditorLease(diagramId, lock.lockEpoch))
 }
 
 const { isFavorite, toggleFavorite } = useFavorites()
@@ -331,6 +335,7 @@ const onToggleNode = (node: EditorNode): void => {
   if (wasExpanded) return
   const scope = nodeScope(node.id)
   const key = scopeKey(scope)
+  if (node._isNew || node.id.startsWith('id_')) return
   if (node.hasChildren !== false && !isScopeComplete(scope) && !props.childrenLoading?.has(key)) {
     emit("loadChildren", scope)
   }
@@ -368,28 +373,7 @@ const usedNodeIds = computed(() => {
 
 const isNodeUsed = (nodeId: string): boolean => usedNodeIds.value.has(nodeId)
 
-const onDragNodeStart = (event: DragEvent, nodeId: string) => {
-  const node = nodeById.value.get(nodeId)
-  if (!node || props.navigationOnlyMode || !props.canEdit) {
-    event.preventDefault()
-    return
-  }
-  if (isDirectory(node) && !canMutateFolder.value) {
-    event.preventDefault()
-    return
-  }
-  // Locked-папки не перетаскиваются. Автосозданные элементы — перетаскиваются:
-  // их можно бросить на холст диаграммы; перенос внутри дерева отсекается на drop
-  // (onTreeDrop), а не здесь — иначе ломается drag tree → canvas.
-  if (isLockedFolder(node)) {
-    event.preventDefault()
-    return
-  }
-  event.dataTransfer?.setData("application/x-model-node-id", nodeId)
-  event.dataTransfer?.setData("text/plain", `node:${nodeId}`)
-  // Маркер «перетаскиваемая папка»: dragover не может прочитать data, но видит types.
-  if (isDirectory(node)) event.dataTransfer?.setData("application/x-model-node-folder", "1")
-
+const applyNodeDragGhost = (event: DragEvent): void => {
   const row = event.currentTarget as HTMLElement
   const selectBtn = row.querySelector(".tree-node__select")
   if (selectBtn && event.dataTransfer) {
@@ -412,6 +396,99 @@ const onDragNodeStart = (event: DragEvent, nodeId: string) => {
       if (ghost.parentNode) ghost.parentNode.removeChild(ghost)
     })
   }
+}
+
+const onDragNodeStart = (event: DragEvent, nodeId: string) => {
+  const node = nodeById.value.get(nodeId)
+  if (!node || props.navigationOnlyMode || !props.canEdit) {
+    event.preventDefault()
+    return
+  }
+  if (isDirectory(node) && !canMutateFolder.value) {
+    event.preventDefault()
+    return
+  }
+  // Locked-папки не перетаскиваются. Автосозданные элементы — перетаскиваются:
+  // их можно бросить на холст диаграммы; перенос внутри дерева отсекается на drop
+  // (onTreeDrop), а не здесь — иначе ломается drag tree → canvas.
+  if (isLockedFolder(node)) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer?.setData("application/x-model-node-id", nodeId)
+  event.dataTransfer?.setData("text/plain", `node:${nodeId}`)
+  // Маркер «перетаскиваемая папка»: dragover не может прочитать data, но видит types.
+  if (isDirectory(node)) event.dataTransfer?.setData("application/x-model-node-folder", "1")
+
+  applyNodeDragGhost(event)
+}
+
+/** Можно ли тащить search-hit на холст (те же правила, что у строки дерева). */
+const canDragSearchHit = (hit: ModelSearchHit): boolean => {
+  if (hit.kind !== "node") return false
+  if (props.navigationOnlyMode || !canEditTree.value) return false
+  const node = nodeById.value.get(hit.id)
+  if (node) {
+    if (isDirectory(node) && !canMutateFolder.value) return false
+    if (isLockedFolder(node)) return false
+    return !isDirectory(node) || canMutateFolder.value
+  }
+  if (isSearchHitDirectory(hit) && !canMutateFolder.value) return false
+  return true
+}
+
+/**
+ * Drag из плоского списка поиска: если узел уже в сторе — как обычный tree drag;
+ * иначе выставляем MIME по hit.id (материализация на drop в ModelEditor).
+ */
+const onDragSearchHitStart = (event: DragEvent, hit: ModelSearchHit) => {
+  if (!canDragSearchHit(hit)) {
+    event.preventDefault()
+    return
+  }
+  const node = nodeById.value.get(hit.id)
+  if (node) {
+    onDragNodeStart(event, hit.id)
+    return
+  }
+  event.dataTransfer?.setData("application/x-model-node-id", hit.id)
+  event.dataTransfer?.setData("text/plain", `node:${hit.id}`)
+  if (isSearchHitDirectory(hit)) {
+    event.dataTransfer?.setData("application/x-model-node-folder", "1")
+  }
+  applyNodeDragGhost(event)
+}
+
+/**
+ * Select по diagram-hit откладываем: иначе первый click из dblclick успевает
+ * очистить query / размонтировать hit до того, как сработает @dblclick → open.
+ */
+const SEARCH_DIAGRAM_CLICK_DELAY_MS = 280
+let searchDiagramClickTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearSearchDiagramClickTimer = (): void => {
+  if (searchDiagramClickTimer) {
+    clearTimeout(searchDiagramClickTimer)
+    searchDiagramClickTimer = null
+  }
+}
+
+const onSearchHitClick = (hit: ModelSearchHit): void => {
+  if (hit.kind === "diagram") {
+    clearSearchDiagramClickTimer()
+    searchDiagramClickTimer = setTimeout(() => {
+      searchDiagramClickTimer = null
+      emit("selectSearchHit", hit)
+    }, SEARCH_DIAGRAM_CLICK_DELAY_MS)
+    return
+  }
+  emit("selectSearchHit", hit)
+}
+
+const onSearchHitDblClick = (hit: ModelSearchHit): void => {
+  if (hit.kind !== "diagram") return
+  clearSearchDiagramClickTimer()
+  emit("openDiagram", hit.id)
 }
 
 const onDragDiagramStart = (event: DragEvent, diagramId: string) => {
@@ -504,6 +581,7 @@ onMounted(() => document.addEventListener("click", onRowMenuDocClick))
 onBeforeUnmount(() => {
   document.removeEventListener("click", onRowMenuDocClick)
   if (highlightFlashTimer) clearTimeout(highlightFlashTimer)
+  clearSearchDiagramClickTimer()
 })
 
 const isDescendant = (nodeId: string, potentialParentId: string): boolean => {
@@ -1043,7 +1121,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                 @dblclick="isExpandable(row.node) && onToggleNode(row.node)"
               >
                 <LazyIconImg
-                  v-if="nodeTypeIconById.get(row.node.nodeTypeId)"
+                  v-if="!isDirectory(row.node) && nodeTypeIconById.get(row.node.nodeTypeId)"
                   :icon-id="nodeTypeIconById.get(row.node.nodeTypeId)!"
                   :alt="row.node.name"
                   img-class="tree-node__icon-svg"
@@ -1053,6 +1131,8 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                   v-else
                   :name="isDirectory(row.node) ? DEFAULT_ENTITY_ICONS.folder : DEFAULT_ENTITY_ICONS.node"
                   class="tree-node__icon-symbol"
+                  :class="{ 'tree-node__icon-symbol--folder': isDirectory(row.node) }"
+                  :tint="isDirectory(row.node)"
                 />
                 <input
                   v-if="renamingNodeId === row.node.id"
@@ -1247,10 +1327,15 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
               :title="t('models.openDiagramDoubleClick')"
               @dblclick="emit('openDiagram', row.diagram.id)"
             >
-              <UiIcon name="dashboard" />
+              <UiIcon name="dashboard" tint class="tree-node__icon-symbol tree-node__icon-symbol--diagram" />
               <AppTooltip :text="row.diagram.name" placement="bottom">
                 <span class="diagram-row__name">{{ row.diagram.name }}</span>
               </AppTooltip>
+              <span
+                v-if="diagramTypeBadges?.get(row.diagram.id)"
+                class="diagram-row__type-badge"
+                :title="diagramTypeBadges.get(row.diagram.id)"
+              >{{ diagramTypeBadges.get(row.diagram.id) }}</span>
               <span
                 v-if="diagramLockFor(row.diagram.id)"
                 class="diagram-row__lock-pip"
@@ -1264,7 +1349,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
               </span>
             </button>
             <div v-else class="diagram-row__select diagram-row__rename-wrap">
-              <UiIcon name="dashboard" />
+              <UiIcon name="dashboard" tint class="tree-node__icon-symbol tree-node__icon-symbol--diagram" />
               <input
                 v-model="renamingDiagramName"
                 class="diagram-row__rename-input"
@@ -1287,7 +1372,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                 @click.stop="toggleFavorite(row.diagram.id)"
               >
                 <UiIcon
-                  :name="isFavorite(row.diagram.id) ? 'heart_plus' : 'heart_minus'"
+                  :name="isFavorite(row.diagram.id) ? 'favorite_fill' : 'favorite_border'"
                   class="diagram-row__favorite-icon"
                   :class="{ 'diagram-row__favorite-icon--on': isFavorite(row.diagram.id) }"
                 />
@@ -1353,15 +1438,25 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
             class="tree-node"
             :data-tree-search-hit-id="row.hit.id"
           >
-            <div class="tree-node__row tree-node__row--flattened">
+            <div
+              class="tree-node__row tree-node__row--flattened"
+              :draggable="canDragSearchHit(row.hit)"
+              @dragstart="onDragSearchHitStart($event, row.hit)"
+            >
               <span class="tree-node__toggle" aria-hidden="true"></span>
               <button
                 type="button"
                 class="tree-node__select tree-search-hit__select"
-                @click="emit('selectSearchHit', row.hit)"
+                :title="row.hit.kind === 'diagram' ? t('models.openDiagramDoubleClick') : undefined"
+                @click="onSearchHitClick(row.hit)"
+                @dblclick.stop="onSearchHitDblClick(row.hit)"
               >
                 <LazyIconImg
-                  v-if="searchHitTypeIconId(row.hit)"
+                  v-if="
+                    !isSearchHitDirectory(row.hit) &&
+                    row.hit.kind !== 'diagram' &&
+                    searchHitTypeIconId(row.hit)
+                  "
                   :icon-id="searchHitTypeIconId(row.hit)!"
                   :alt="row.hit.name || row.hit.id"
                   img-class="tree-node__icon-svg"
@@ -1370,6 +1465,11 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                   v-else
                   :name="searchHitIconName(row.hit)"
                   class="tree-node__icon-symbol"
+                  :class="{
+                    'tree-node__icon-symbol--folder': isSearchHitDirectory(row.hit),
+                    'tree-node__icon-symbol--diagram': row.hit.kind === 'diagram',
+                  }"
+                  :tint="isSearchHitDirectory(row.hit) || row.hit.kind === 'diagram'"
                 />
                 <span class="tree-search-hit__label">
                   <span class="tree-node__name">{{ row.hit.name || row.hit.id }}</span>
@@ -1722,12 +1822,25 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
   object-fit: contain;
 }
 
+.tree-node__select :deep(.tree-node__icon-symbol--folder),
+.tree-node__row--active .tree-node__select :deep(.tree-node__icon-symbol--folder) {
+  color: #e6b325;
+}
+
+.tree-node__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row__rename-wrap :deep(.tree-node__icon-symbol--diagram),
+.tree-node__row--active .tree-node__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row--active .diagram-row__select :deep(.tree-node__icon-symbol--diagram) {
+  color: #3b82f6;
+}
+
 .tree-node__icon-symbol,
 .tree-node__icon-svg {
   margin-left: calc(var(--tree-depth, 0) * -4px);
 }
 
-.tree-node__row--active .tree-node__icon-symbol,
+.tree-node__row--active .tree-node__icon-symbol:not(.tree-node__icon-symbol--folder):not(.tree-node__icon-symbol--diagram),
 .tree-node__row--active .tree-node__icon-svg {
   color: var(--primary);
 }
@@ -1864,21 +1977,18 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
   display: flex;
 }
 
-/* Избранное — заметное цветное состояние; не-избранное — нейтральное */
+/* Избранное: filled SVG с заливкой; не-избранное — контур. color на <img> не действует. */
 .diagram-row .diagram-row__favorite-icon {
-  color: var(--text-muted);
-  opacity: 0.75;
-  transition: color 0.15s ease, opacity 0.15s ease;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
 }
 
 .diagram-row .diagram-row__favorite-icon--on {
-  color: var(--danger);
   opacity: 1;
 }
 
 .diagram-row:hover .diagram-row__favorite-btn:not(.diagram-row__favorite-btn--active) .diagram-row__favorite-icon {
-  color: var(--base-text);
-  opacity: 1;
+  opacity: 0.9;
 }
 
 .diagram-row--active {
@@ -1909,6 +2019,21 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
 }
 
 /* Название диаграммы — всегда одна строка с многоточием (полное имя в тултипе). */
+.diagram-row__type-badge {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 55%;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--surface-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .diagram-row__name {
   min-width: 0;
   overflow: hidden;

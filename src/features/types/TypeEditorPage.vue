@@ -5,7 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { useTypeEditor } from './composables/useTypeEditor'
 import { useTypeDocument } from './composables/useTypeDocument'
 import { apiPost } from '@/composables/useApi'
-import { serializeTypeAttrs, type CustomProperty } from '@/domain/attrs/notationAttrs'
+import { type CustomProperty } from '@/domain/attrs/notationAttrs'
+import { serializeTypeItemAttrs } from './composables/useTypeEditor'
 import { useCanShare } from '@/composables/useCanShare'
 import { useDirtySelectionGuard } from '@/composables/useDirtySelectionGuard'
 import { useFeatureGrants } from '@/composables/useFeatureGrants'
@@ -28,6 +29,7 @@ const {
   currentUserId,
   nodeTypes,
   linkTypes,
+  diagramTypes,
   selectedType,
   selectedTypeId,
   isLoading,
@@ -39,6 +41,9 @@ const {
   markTypeDirty,
   addType,
   saveType,
+  setUniqueBy,
+  setDiagramTypeIdList,
+  notationOptions,
   deleteType,
   addCustomProperty,
   removeCustomProperty,
@@ -171,6 +176,16 @@ function handleHideInTreeUpdate(value: boolean) {
   markTypeDirty(selectedType.value)
 }
 
+function handleAllowDuplicateNameUpdate(value: boolean) {
+  if (!selectedType.value || !canEditSelectedType.value || selectedType.value.kind !== 'node') return
+  if (value) {
+    selectedType.value.parsedAttrs.allowDuplicateName = true
+  } else {
+    delete selectedType.value.parsedAttrs.allowDuplicateName
+  }
+  markTypeDirty(selectedType.value)
+}
+
 function handleIconUpdate(value: string) {  if (!selectedType.value || !canEditSelectedType.value || selectedType.value.kind !== 'node') return
   const normalized = value.trim()
   if (!normalized) {
@@ -195,15 +210,36 @@ function handleSelectType(id: string) {
   requestSelect(id, selectType)
 }
 
-function handleAddType(kind: 'node' | 'link') {
+function handleAddType(kind: 'node' | 'link' | 'diagram') {
   if (!hasGrant('type.create')) return
   requestAdd(`__add_${kind}`, () => addType(kind))
+}
+
+const sortedOptions = (items: { id: string; name: string }[]) =>
+  items
+    .filter(item => !!item.name)
+    .map(item => ({ id: item.id, label: item.name }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+const nodeTypeOptions = computed(() => sortedOptions(nodeTypes.value.filter(item => !item._isNew)))
+const linkTypeOptions = computed(() => sortedOptions(linkTypes.value.filter(item => !item._isNew)))
+
+function handleIdListUpdate(
+  key: 'notationIds' | 'allowedNodeTypeIds' | 'allowedLinkTypeIds',
+  value: string[]
+) {
+  if (!selectedType.value || !canEditSelectedType.value) return
+  setDiagramTypeIdList(selectedType.value, key, value)
+}
+
+function handleUniqueByUpdate(value: string[]) {
+  if (!selectedType.value || !canEditSelectedType.value) return
+  setUniqueBy(selectedType.value, value)
 }
 
 function discardAndSwitch() {
   discardAndContinue({
     onSelect: selectType,
-    onAdd: token => addType(token.replace('__add_', '') as 'node' | 'link'),
+    onAdd: token => addType(token.replace('__add_', '') as 'node' | 'link' | 'diagram'),
   })
 }
 
@@ -218,9 +254,10 @@ const { canShare: canShareBase } = useCanShare(selectedType)
 const canShareSelectedType = computed(
   () => canShareBase.value && !selectedType.value?._isNew && canEditSelectedType.value,
 )
-const shareResourceType = computed<ShareResourceType>(() =>
-  selectedType.value?.kind === 'link' ? 'LINK_TYPE' : 'NODE_TYPE'
-)
+const shareResourceType = computed<ShareResourceType>(() => {
+  if (selectedType.value?.kind === 'diagram') return 'DIAGRAM_TYPE'
+  return selectedType.value?.kind === 'link' ? 'LINK_TYPE' : 'NODE_TYPE'
+})
 const showShareModal = ref(false)
 
 const { isToastVisible, toastError } = useSaveErrorToast(saveError)
@@ -228,7 +265,7 @@ const { isToastVisible, toastError } = useSaveErrorToast(saveError)
 // --- JSON preview ---
 const attrsJson = computed(() => {
   if (!selectedType.value) return ''
-  const raw = serializeTypeAttrs(selectedType.value.parsedAttrs)
+  const raw = serializeTypeItemAttrs(selectedType.value.kind, selectedType.value.parsedAttrs)
   try {
     return JSON.stringify(JSON.parse(raw), null, 2)
   } catch {
@@ -299,6 +336,7 @@ function handleBatchShareDone() {
       <TypeSidebar
         :node-types="nodeTypes"
         :link-types="linkTypes"
+        :diagram-types="diagramTypes"
         :current-user-id="currentUserId"
         :selected-type-id="selectedType?.id ?? null"
         :is-loading="isLoading"
@@ -330,8 +368,14 @@ function handleBatchShareDone() {
       @update-name="handleTypeNameUpdate"
       @update-default-directory-path="handleDefaultDirectoryPathUpdate"
       @update-hide-in-tree="handleHideInTreeUpdate"
+      @update-allow-duplicate-name="handleAllowDuplicateNameUpdate"
       @update-icon="handleIconUpdate"
       :on-mutate-property="handleMutateProperty"
+      :notation-options="notationOptions"
+      :node-type-options="nodeTypeOptions"
+      :link-type-options="linkTypeOptions"
+      @update-unique-by="handleUniqueByUpdate"
+      @update-id-list="handleIdListUpdate"
       @add-property="addCustomProperty(selectedType)"
       @remove-property="removeCustomProperty(selectedType, $event)"
       @share="showShareModal = true"

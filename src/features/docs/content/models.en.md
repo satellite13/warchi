@@ -4,7 +4,9 @@ Models are the core entities in wArchi. Each model represents an architectural d
 
 ## Model List
 
-The **Models** page displays a list of all created models. Models are grouped by name — each group can contain multiple versions.
+The **Models** page displays a list of all created models. Models are grouped by name — each group can contain multiple versions. A name may be up to **1024** characters.
+
+**Favorites only** keeps models you marked. An administrator can pin up to **three** groups to the top of the list (**Pin to the top**); the card shows **Pinned**. Pins are shared by the whole instance and are not personal favorites.
 
 ### Creating a Model
 
@@ -24,6 +26,8 @@ The model owner can grant access to other users via the **Share** button:
 
 - **VIEW** — user can view the model and diagrams;
 - **EDIT** — user can edit the model and its diagrams.
+
+The grantee is a specific user, everyone, or a **role** (`architect`, `editor`, `reader`, `viewer`). A role grant is visible to whoever currently has that role. Sharing with everyone and sharing with a role are different grants: a role does not make the model public.
 
 The model card displays the current access level.
 
@@ -93,7 +97,7 @@ next branch page; an error in one branch does not close the editor and can be
 retried. Opening a diagram loads only its instances and the required nodes and
 links.
 
-Use **search** above the tree: the list narrows to matches and their ancestor path, and non-matching ancestors are muted. Clearing search keeps the selected node in view. A long name is truncated in the row; the full name is in the tooltip.
+Use **search** above the tree: the list narrows to matches and their ancestor path, and non-matching ancestors are muted. Clearing search keeps the selected node in view. A long name is truncated in the row; the full name is in the tooltip. Folders in the tree are yellow, diagrams are blue.
 
 **Find in tree** expands the path to the element selected on the diagram and scrolls to that row. From the diagram the same action is **Show diagram in tree**.
 
@@ -199,12 +203,14 @@ The server runs two checks:
 - **Instances** — nodes of the same type whose names match after trim, case-insensitive. The Directory type is excluded.
 - **Links** — two or more directed edges with the same endpoints and type. `A→B` and `B→A` of the same type are not duplicates.
 
-Saving the model does not create a second node of the same type and name in one folder, and does not create a second identical directed link. Duplicates that already exist stay in the report and are merged by hand.
+Saving the model does not create a second node of the same type and name in one folder, and does not create a second identical directed link. A node type with **Duplicate names** turned on in Types, or a node with `system.allowDuplicateName`, is the exception. Duplicates that already exist stay in the report and are merged by hand.
 
 The server returns at most 200 groups of each kind; if there are more, the heading shows “200 of N”.
 Expand a member to see diagrams that contain it. A chip opens that diagram and focuses the entity; clicking a node name selects it in the tree without opening a canvas.
 
 A radio button in the group chooses the copy that **will remain**. **“Merge into remaining”** on another row opens the wizard for that pair: the properties step compares values on the kept and removed copies (which value to keep), then which unique links to transfer (nodes only), then confirm. The merge is atomic on the server. If both links already sat on the same diagram, one arrow remains. Documentation of the dropped instance is not moved in v1. On conflict (the pair changed), refresh the report — the wizard does not retry the request.
+
+The same report has **Diagram integrity**: a link opens the diagram with markers on the canvas, and the problem can be fixed there.
 
 Diagram scripts in the editor are a separate tool: they see the open canvas only, not the whole model tree.
 
@@ -241,6 +247,8 @@ The **Save** button on the toolbar is active when there are unsaved changes. The
 
 When switching or closing a diagram with unsaved changes, the system will prompt to save, discard, or return to editing.
 
+If the browser kept a local draft, the next time the model opens it lists each object — model, diagram, node, or link — as new, changed, or deleted. Each object can be restored on its own or left as the server copy. Decide later closes the list and keeps the draft.
+
 ### Save conflict
 
 If you and another user **changed the same node, link, or diagram** so the server already has a newer version, clicking **Save** may **abort** the batch save so other people’s edits are not overwritten silently. A **Save conflict** dialog opens:
@@ -271,4 +279,4 @@ The model editor uses live sync for shared models:
 
 ## Deleting a Model
 
-To delete a model, use the delete button in the model list. This is a **soft delete**: the model leaves the catalog and remains until an administrator runs **permanent delete** under [Administration → Deleted](/docs/admin). There is no restore-from-trash action in the UI.
+To delete a model, use the delete button in the model list. This is a **soft delete**: the model leaves the catalog and stays under [Administration → Deleted](/docs/admin) until permanent delete. A model cannot be restored from the trash. An administrator can restore a deleted **diagram** — see [Administration](/docs/admin).

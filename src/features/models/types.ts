@@ -72,6 +72,8 @@ export type EditorGraphNeighbor = {
 
 export type EditorDiagram = Omit<DiagramResponse, 'attrs'> & {
   parsedAttrs: DiagramAttrs
+  /** Тип, который был на сервере при загрузке: снятие типа шлёт clearDiagramType */
+  _savedDiagramTypeId?: string | null
   /** true when list was loaded with includeAttrs=false — hydrate via GET /diagrams/{id}. */
   _attrsPending?: boolean
   _isNew?: boolean

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   DiagramRenderer,
@@ -26,6 +26,8 @@ import {
   type ViewportState,
   isNodeEdgeEndpoint,
 } from '@ngroznykh/papirus'
+import { repairedEndsForSnapshot } from '../utils/repairedEdgeEnds'
+import { resolveCanvasTooltipText } from '../utils/canvasHoverTooltip'
 import {
   createDiagramNode,
   getDiagramNodeShape,
@@ -34,6 +36,12 @@ import {
   resolveDiagramNodeShape,
 } from '@/features/diagram/diagramNodeFactory'
 import { buildModelDiagramContextMenu } from './diagram/buildModelDiagramContextMenu'
+import NodeFloatingStylePanel from './diagram/NodeFloatingStylePanel.vue'
+import { anchorAbove } from './diagram/floatingPanelAnchor'
+import {
+  resolveFloatingStylePanelTarget,
+  type FloatingStylePanelTarget,
+} from './diagram/floatingStylePanelTarget'
 import { customOutlineToPath2D, customOutlineToSvgPath } from '@/utils/customOutlinePath'
 import { diagramShapeFactories } from '@/utils/diagramShapes'
 import { applyContentInsetFromStyle } from '@/features/diagram-style/utils/applyContentInsetFromStyle'
@@ -42,6 +50,7 @@ import {
   withResolvedScaleSlice,
 } from '@/utils/resolveCustomScaleSlice'
 import { useDiagramRenderer } from '@/features/diagram/useDiagramRenderer'
+import { installRightButtonPan } from '@/features/diagram/rightButtonPan'
 import UiIcon from '@/components/ui/UiIcon.vue'
 import type { ComponentResponse, LinkTypeResponse, NodeTypeResponse, RelationResponse, RelationRuleResponse } from '@/types/api'
 import { isCustomPropertyValueFilled } from '@/domain/attrs/customPropertyValues'
@@ -81,11 +90,15 @@ import {
   applyEdgeLabelLayoutChangesToDiagram as applyEdgeLabelLayoutChangesToDiagramAttrs,
   applyNodeAndEditablePolylineChangesToDiagram as applyNodeAndEditablePolylineChangesToDiagramAttrs,
   applyNodePositionsToDiagram as applyNodePositionsToDiagramAttrs,
+  buildPointerUpRendererSnapshot,
+  canvasPointerMoved,
   persistHistoryRendererLayout,
+  seedEditablePolylineControlPoints,
   areControlPointsEqual,
   readControlPointsFromAttrs,
   readControlPointsFromEdge,
 } from '../utils/diagramCanvasSync'
+import { persistReconnectGesture } from '../utils/reconnectCanvasPersist'
 import { collectNestedGroupFollowers } from '../utils/groupDragFollowers'
 import {
   createSelectionSuppressBox,
@@ -99,6 +112,15 @@ import {
   getDiagramScopedNodeValues,
   setDiagramScopedNodeValue,
 } from '../utils/diagramScopedProperties'
+import {
+  findEdgeByLabelHit,
+  hasEdgeControlPointHit,
+  hasEdgeLabelTemplateText,
+  installDiagramDblclickCaptureHandlers,
+  parseEdgeLabelTemplatePlaceholders,
+  resolveEdgeTemplateEditRoute,
+  type EdgeLabelTemplatePlaceholders,
+} from '../utils/edgeLabelTemplatePlaceholders'
 import { resolveDiagramNodeLabelTemplate } from '../utils/nodeLabelTemplate'
 import {
   buildModelEdgeDisplayLabel,
@@ -133,12 +155,12 @@ import {
 import {
   applyEdgeTypeFromContextMenu,
   commitEdgeTypeChange,
-  polylineInteriorBends,
 } from './diagram/setEdgeTypeFromContextMenu'
 import {
   applyDiffOverlayToEdgeStyle,
   applyDiffOverlayToNodeStyle,
 } from '../utils/diagramDiffOverlay'
+import EdgeTemplatePropertiesPopover from './diagram/EdgeTemplatePropertiesPopover.vue'
 import ModelDiagramCanvasHud from './diagram/ModelDiagramCanvasHud.vue'
 import { syncEdgeAnchorPositions } from '../utils/edgeAnchorSync'
 import { buildEdgeAnchorLookup, resolveDiagramEdgeEndpoint } from '../utils/resolveDiagramEdgeEndpoint'
@@ -171,8 +193,12 @@ const props = withDefaults(
     alignEnabled?: boolean
     rulersEnabled?: boolean
     paletteVisible?: boolean
+    /** null — палитра без ограничения типа диаграммы */
+    paletteAllowedNodeTypeIds?: string[] | null
     lockAnchorsEnabled?: boolean
     attachToOutlineEnabled?: boolean
+    /** Точки редактирования ломаных (false — скрыть ручки и выключить жесты изломов) */
+    edgeEditPointsEnabled?: boolean
     autoLinkInGroups?: boolean
     readOnly?: boolean
     /** When false, layout undo can clear the unsaved indicator if attrs are restored. */
@@ -189,6 +215,20 @@ const props = withDefaults(
     commentUnresolvedCountsByInstance?: Record<string, number>
     /** Показывать бейджи комментариев на канвасе (тулбар «Настройки диаграммы») */
     commentsVisible?: boolean
+    /** Быстрая панель стиля у выбранной фигуры или связи. */
+    floatingStyleEnabled?: boolean
+    /** Маркеры целостности. Не участвуют в выделении Papirus. */
+    integrityMarkers?: {
+      instanceId: string
+      targetType: 'node' | 'edge'
+      level: 'error' | 'warning'
+      title: string
+    }[]
+    integrityPopover?: {
+      instanceId: string
+      lines: string[]
+      repair: 'remove-node' | 'remove-edge' | 'realign-edge' | 'dedupe-instance' | null
+    } | null
     /** Bumped when remote live instances are applied — force canvas resync */
     liveCanvasEpoch?: number
     /** Держатель lock: подавлять live во время жестов и слать pointer */
@@ -204,8 +244,10 @@ const props = withDefaults(
     alignEnabled: true,
     rulersEnabled: true,
     paletteVisible: true,
+    paletteAllowedNodeTypeIds: null,
     lockAnchorsEnabled: true,
     attachToOutlineEnabled: true,
+    edgeEditPointsEnabled: true,
     relationRules: () => [],
     linkTypes: () => [],
     autoLinkInGroups: true,
@@ -221,6 +263,9 @@ const props = withDefaults(
     commentCountsByInstance: () => ({}),
     commentUnresolvedCountsByInstance: () => ({}),
     commentsVisible: true,
+    floatingStyleEnabled: true,
+    integrityMarkers: () => [],
+    integrityPopover: null,
     liveCanvasEpoch: 0,
     diagramLiveBroadcastEnabled: false,
     onRemotePointerTrack: undefined,
@@ -284,12 +329,18 @@ const emit = defineEmits<{
   findInTree: [modelNodeId: string]
   nodeLabelChange: [modelNodeId: string, newLabel: string]
   nodePropertyChange: [modelNodeId: string, key: string, value: unknown]
+  edgeTemplatePropsCommit: [modelLinkId: string, edgeInstanceId: string, changes: Record<string, unknown>]
   openDiagram: [diagramId: string]
   openDocument: [fileId: string]
   requestDeleteNodeFromDiagram: [instanceId: string]
   requestEditNote: [instanceId: string]
   requestDeleteLink: [modelLinkId: string, edgeInstanceId?: string]
   paletteVisibleChange: [visible: boolean]
+  floatingStyleChange: [style: DiagramStyle]
+  floatingRestoreStyle: []
+  floatingLabelChange: [modelEntityId: string, label: string]
+  floatingBindComponent: [componentId: string]
+  floatingExpand: []
   requestAutoLink: [
     sourceModelNodeId: string,
     targetModelNodeId: string,
@@ -320,6 +371,9 @@ const emit = defineEmits<{
   ]
   liveCollaborationGesture: [phase: 'block' | 'unblock']
   commentBadgeClick: [payload: { targetType: 'node' | 'edge'; instanceId: string }]
+  integrityMarkerClick: [payload: { targetType: 'node' | 'edge'; instanceId: string }]
+  integrityRepair: []
+  integrityPopoverClose: []
   viewportChange: [viewport: ViewportState]
 }>()
 const { t } = useI18n()
@@ -337,6 +391,7 @@ const alignEnabled = ref(props.alignEnabled)
 const rulersEnabled = ref(props.rulersEnabled)
 const lockAnchorsEnabled = ref(props.lockAnchorsEnabled)
 const attachToOutlineEnabled = ref(props.attachToOutlineEnabled)
+const edgeEditPointsEnabled = ref(props.edgeEditPointsEnabled)
 
 // Toolbar props are synced in the side-effect watches below (grid/snap/outline/…).
 // Do not add a second prop→ref watch here: it races those watchers and skips
@@ -361,6 +416,193 @@ const historyPersist = useDiagramHistoryPersist({
 })
 /** Счётчик для пересчёта экранных координат remote pointer при zoom/pan */
 const viewportRev = ref(0)
+
+const floatingStylePanel = ref<FloatingStylePanelTarget | null>(null)
+const floatingPanelRev = ref(0)
+let floatingPanelClickClient: { x: number; y: number } | null = null
+
+function closeFloatingStylePanel(): void {
+  floatingStylePanel.value = null
+}
+
+/** Papirus ids of the current single selection, so the toolbar can reopen without a new click. */
+function currentFloatingSelectionIds(): string[] {
+  const instanceIds = props.selectedInstanceIds ?? []
+  if (instanceIds.length > 0) return instanceIds.map(id => `instance-${id}`)
+  if (props.selectedEdgeInstanceId) return [`edge-${props.selectedEdgeInstanceId}`]
+
+  const diagram = props.activeDiagram
+  if (props.selectedModelNodeIds.length > 0 && diagram) {
+    const wanted = new Set(props.selectedModelNodeIds)
+    return diagram.parsedAttrs.instances.nodes
+      .filter(node => wanted.has(node.modelNodeId))
+      .map(node => `instance-${node.id}`)
+  }
+  if (props.selectedModelLinkId && diagram) {
+    return diagram.parsedAttrs.instances.edges
+      .filter(edge => edge.modelLinkId === props.selectedModelLinkId)
+      .map(edge => `edge-${edge.id}`)
+  }
+  return []
+}
+
+function updateFloatingStylePanel(
+  elementIds: string[],
+  clientPoint?: { x: number; y: number } | null
+): void {
+  if (props.readOnly || props.navigationOnlyMode || props.floatingStyleEnabled === false) {
+    closeFloatingStylePanel()
+    return
+  }
+  const target = resolveFloatingStylePanelTarget({
+    elementIds,
+    nodeInstances: props.activeDiagram?.parsedAttrs.instances.nodes ?? [],
+    edgeInstances: props.activeDiagram?.parsedAttrs.instances.edges ?? [],
+    isCompositeInstance: instance => resolveDiagramNodeShape(getEffectiveStyle(instance)) === 'composite',
+  })
+  if (!target) {
+    floatingStylePanel.value = null
+    return
+  }
+  const rect = containerRef.value?.getBoundingClientRect()
+  target.clickPoint =
+    clientPoint && rect
+      ? { x: clientPoint.x - rect.left, y: clientPoint.y - rect.top }
+      : null
+  floatingStylePanel.value = target
+}
+
+const floatingStyleData = computed(() => {
+  void floatingPanelRev.value
+  const target = floatingStylePanel.value
+  if (!target) return null
+  const diagram = props.activeDiagram
+
+  if (target.kind === 'edge') {
+    const edgeInst = diagram?.parsedAttrs.instances.edges.find(item => item.id === target.instanceId)
+    if (!edgeInst) return null
+    const modelLink = linkById.value.get(edgeInst.modelLinkId)
+    const linkTypeName = modelLink
+      ? (props.linkTypes?.find(lt => lt.id === modelLink.linkTypeId)?.name ?? '')
+      : ''
+    return {
+      kind: 'edge' as const,
+      displayName: linkTypeName,
+      modelEntityId: edgeInst.modelLinkId,
+      isNote: false,
+      style: getEffectiveEdgeStyle(edgeInst),
+      componentId: null,
+      componentOptions: [] as Array<{ id: string; name: string }>,
+      hasOverride: edgeInst.attrs?.isDiagramOnly !== true && Boolean(edgeInst.attrs?.diagramStyle),
+    }
+  }
+
+  const instance = diagram?.parsedAttrs.instances.nodes.find(item => item.id === target.instanceId)
+  if (!instance) return null
+  const style = getEffectiveStyle(instance)
+  const node = nodeById.value.get(instance.modelNodeId) ?? null
+  const notationId = activeNotationId.value
+  const componentId = resolveInstanceComponentId({
+    instance,
+    node,
+    notationId,
+    components: props.components,
+  })
+  const componentOptions = node
+    ? resolveCompatibleNotationComponents({ node, notationId, components: props.components }).map(
+        component => ({ id: component.id, name: component.name })
+      )
+    : []
+  return {
+    kind: 'node' as const,
+    displayName: getInstanceDisplayName(instance),
+    modelEntityId: instance.modelNodeId,
+    isNote: isNoteInstance(instance),
+    style,
+    componentId,
+    componentOptions,
+    hasOverride: !isNoteInstance(instance) && Boolean(instance.attrs?.diagramStyle),
+  }
+})
+
+const floatingContainerSize = computed(() => {
+  void viewportRev.value
+  const container = containerRef.value
+  return {
+    width: container?.clientWidth ?? 0,
+    height: container?.clientHeight ?? 0,
+  }
+})
+
+watch(
+  () => [
+    props.selectedModelNodeIds,
+    props.selectedInstanceIds,
+    props.selectedModelLinkId,
+    props.selectedEdgeInstanceId,
+    props.readOnly,
+    props.navigationOnlyMode,
+    props.floatingStyleEnabled,
+  ],
+  (next, prev) => {
+    const enabled = next[6] !== false
+    const wasEnabled = prev ? prev[6] !== false : enabled
+    if (props.readOnly || props.navigationOnlyMode || !enabled) {
+      closeFloatingStylePanel()
+      return
+    }
+    if (!wasEnabled) {
+      updateFloatingStylePanel(currentFloatingSelectionIds())
+      return
+    }
+    const target = floatingStylePanel.value
+    if (!target) return
+    const matchesSingleSelection =
+      target.kind === 'node'
+        ? (props.selectedInstanceIds?.length === 1 &&
+            props.selectedInstanceIds[0] === target.instanceId) ||
+          ((props.selectedInstanceIds?.length ?? 0) === 0 &&
+            props.selectedModelNodeIds.length === 1 &&
+            props.selectedModelNodeIds[0] === target.modelEntityId)
+        : props.selectedEdgeInstanceId === target.instanceId ||
+          (!props.selectedEdgeInstanceId && props.selectedModelLinkId === target.modelEntityId)
+    if (!matchesSingleSelection) closeFloatingStylePanel()
+  },
+  { deep: true }
+)
+
+watch(floatingStyleData, data => {
+  if (floatingStylePanel.value && !data) closeFloatingStylePanel()
+})
+
+const floatingPanelAnchor = computed(() => {
+  void floatingPanelRev.value
+  void viewportRev.value
+  const target = floatingStylePanel.value
+  const r = renderer
+  const container = containerRef.value
+  if (!target || !r || !container) return null
+  const contRect = container.getBoundingClientRect()
+
+  if (target.kind === 'edge') {
+    const edge = r.getEdge(target.papElementId)
+    if (!edge) return null
+    const onLine = edge.getPointAt?.(0.5)?.point
+    const mid =
+      edge.path && edge.path.length
+        ? edge.path[Math.floor((edge.path.length - 1) / 2)]!
+        : null
+    const world = onLine ?? mid ?? edge.getLabelPosition()
+    if (!world) return null
+    const screen = r.worldToScreen(world.x, world.y)
+    return anchorAbove({ x: screen.x - contRect.left, y: screen.y - contRect.top }, 16)
+  }
+  const node = r.getNode(target.papElementId)
+  if (!node) return null
+  const bounds = node.getBounds()
+  const top = r.worldToScreen(bounds.x + bounds.width / 2, bounds.y)
+  return anchorAbove({ x: top.x - contRect.left, y: top.y - contRect.top }, 16)
+})
 
 const remotePointerScreen = computed((): { left: string; top: string } | null => {
   void viewportRev.value
@@ -434,12 +676,126 @@ const commentBadges = computed<CommentBadgeVm[]>(() => {
   return badges
 })
 
+const INTEGRITY_MARKER_CLEARANCE = 22
+const repairedEdgeEnds = new Map<string, { sourceInstanceId: string; targetInstanceId: string }>()
+
+type IntegrityMarkerVm = {
+  instanceId: string
+  targetType: 'node' | 'edge'
+  level: 'error' | 'warning'
+  title: string
+  left: number
+  top: number
+}
+
+const integrityMarkerViews = computed<IntegrityMarkerVm[]>(() => {
+  void viewportRev.value
+  const markers = props.integrityMarkers ?? []
+  const r = renderer
+  const container = containerRef.value
+  if (!r || !container || !markers.length) return []
+  const contRect = container.getBoundingClientRect()
+  const views: IntegrityMarkerVm[] = []
+  for (const marker of markers) {
+    if (marker.targetType === 'node') {
+      const node = r.getNode(`instance-${marker.instanceId}`)
+      if (!node) continue
+      const bounds = node.getBounds()
+      const pt = r.worldToScreen(bounds.x + bounds.width, bounds.y)
+      views.push({
+        ...marker,
+        left: pt.x - contRect.left,
+        top: pt.y - contRect.top - INTEGRITY_MARKER_CLEARANCE,
+      })
+      continue
+    }
+    const edge = r.getEdge(`edge-${marker.instanceId}`)
+    const onLine = edge?.getPointAt(0.5)?.point
+    const path = edge?.path
+    const mid = onLine ?? (path?.length ? path[Math.floor((path.length - 1) / 2)] : undefined)
+    if (!mid) continue
+    const pt = r.worldToScreen(mid.x, mid.y)
+    views.push({
+      ...marker,
+      left: pt.x - contRect.left,
+      top: pt.y - contRect.top - INTEGRITY_MARKER_CLEARANCE,
+    })
+  }
+  return views
+})
+
+function integrityRepairLabel(
+  repair: 'remove-node' | 'remove-edge' | 'realign-edge' | 'dedupe-instance'
+): string {
+  if (repair === 'realign-edge') return t('models.validationIntegrity.realignEnds')
+  if (repair === 'dedupe-instance') return t('models.validationIntegrity.keepOneCopy')
+  return t('models.validationIntegrity.removeFromDiagram')
+}
+
+const integrityPopoverView = computed(() => {
+  const pop = props.integrityPopover
+  if (!pop) return null
+  const anchor = integrityMarkerViews.value.find(marker => marker.instanceId === pop.instanceId)
+  if (!anchor) return null
+  return { ...pop, left: anchor.left, top: anchor.top }
+})
+
+function dropIntegrityEdge(edgeInstanceId: string): void {
+  repairedEdgeEnds.delete(edgeInstanceId)
+  renderer?.removeEdge(`edge-${edgeInstanceId}`)
+  renderer?.markDirty()
+}
+
+function applyIntegrityEdgeEndpoints(
+  edgeInstanceId: string,
+  sourceInstanceId: string,
+  targetInstanceId: string
+): void {
+  repairedEdgeEnds.set(edgeInstanceId, { sourceInstanceId, targetInstanceId })
+  const papEdge = renderer?.getEdge(`edge-${edgeInstanceId}`)
+  if (!papEdge) return
+  papEdge.from = { nodeId: `instance-${sourceInstanceId}` }
+  papEdge.to = { nodeId: `instance-${targetInstanceId}` }
+  renderer?.markDirty()
+}
+
+const hoverTooltip = ref<{ text: string; x: number; y: number } | null>(null)
+
+function nodeLabelText(node: { label?: unknown }): string {
+  const label = node.label
+  if (typeof label === 'string') return label
+  if (label && typeof label === 'object' && 'text' in label && typeof label.text === 'string') {
+    return label.text
+  }
+  return ''
+}
+
+function updateHoverTooltip(clientX: number, clientY: number): void {
+  if (!renderer) {
+    hoverTooltip.value = null
+    return
+  }
+  const worldPoint = renderer.screenToWorld(clientX, clientY)
+  let text: string | undefined
+  for (const node of renderer.nodes.values()) {
+    if (!node.visible || !node.hitTest(worldPoint)) continue
+    text = resolveCanvasTooltipText(
+      { label: nodeLabelText(node) },
+      node.labelHiddenByOverflow
+    )
+    break
+  }
+  hoverTooltip.value = text ? { text, x: clientX, y: clientY } : null
+}
+
 function onContainerPointerMove(e: MouseEvent): void {
   props.onRemotePointerTrack?.(e.clientX, e.clientY)
+  updateHoverTooltip(e.clientX, e.clientY)
 }
 
 function onContainerPointerLeave(): void {
   props.onRemotePointerLeave?.()
+  hoverTooltip.value = null
 }
 
 const diagramGrid = modelDiagramGridOptions()
@@ -458,6 +814,74 @@ let miniMap: MiniMap | null = null
 let rulersOverlay: RulersOverlay | null = null
 const selectionSuppress = createSelectionSuppressBox()
 let lastActiveDiagramId: string | null = null
+/** True after mousedown on the papirus canvas until the matching window mouseup sync. */
+let canvasPointerDownForEdgeSync = false
+/** Screen point of that mousedown, so a click can be told from a drag. */
+let canvasPointerDownPoint: { x: number; y: number } | null = null
+/** A gesture already wrote one renderer snapshot; window mouseup must not emit another. */
+let rendererSnapshotCommitted = false
+/** Removes capture-phase dblclick interceptors registered in initRenderer. */
+let removeDiagramDblclickHandlers: (() => void) | null = null
+let cleanupRightButtonPan: (() => void) | null = null
+
+function installRightButtonPanFor(
+  currentRenderer: DiagramRenderer,
+  manager: InteractionManager
+): void {
+  cleanupRightButtonPan?.()
+  cleanupRightButtonPan = null
+  const container = containerRef.value
+  if (!container) return
+  cleanupRightButtonPan = installRightButtonPan(
+    container,
+    currentRenderer.getCanvas(),
+    manager.navigation
+  )
+}
+
+// While Alt/Option is held during element moves — disable smart align and snap-to-grid;
+// releasing Alt restores the previously enabled settings.
+let altMoveOverrideActive = false
+let altOverrideListenersBound = false
+
+function applyAltMoveOverride(active: boolean): void {
+  if (altMoveOverrideActive === active) return
+  altMoveOverrideActive = active
+  if (!interactionManager) return
+  const snap = active ? false : snapEnabled.value
+  const align = active ? false : alignEnabled.value
+  interactionManager.drag.setSnapToGrid(snap)
+  interactionManager.drag.setAlignmentEnabled(align)
+  interactionManager.resize.setSnapToGrid(snap)
+  interactionManager.connection.setSnapToGrid(snap)
+}
+
+const onWindowAltKeyDown = (event: KeyboardEvent): void => {
+  if (event.key === 'Alt') applyAltMoveOverride(true)
+}
+
+const onWindowAltKeyUp = (event: KeyboardEvent): void => {
+  if (event.key === 'Alt') applyAltMoveOverride(false)
+}
+
+const onWindowBlur = (): void => applyAltMoveOverride(false)
+
+function bindAltMoveOverrideEvents(): void {
+  if (altOverrideListenersBound) return
+  altOverrideListenersBound = true
+  window.addEventListener('keydown', onWindowAltKeyDown)
+  window.addEventListener('keyup', onWindowAltKeyUp)
+  window.addEventListener('blur', onWindowBlur)
+}
+
+function unbindAltMoveOverrideEvents(): void {
+  if (!altOverrideListenersBound) return
+  altOverrideListenersBound = false
+  window.removeEventListener('keydown', onWindowAltKeyDown)
+  window.removeEventListener('keyup', onWindowAltKeyUp)
+  window.removeEventListener('blur', onWindowBlur)
+  applyAltMoveOverride(false)
+}
 
 const viewportControls = useDiagramViewportControls({
   getRenderer: () => renderer,
@@ -525,6 +949,7 @@ const selectionBridge = useDiagramSelectionBridge({
   getElement: id => renderer?.getNode(id) ?? renderer?.getEdge(id) ?? null,
   nodeIdToInstance,
   edgeIdToInstance,
+  expandToAllLinkEdges: () => edgeEditPointsEnabled.value,
 })
 
 /** Last display-name we pushed onto a papirus node from syncDiagram (editable label / composite name). */
@@ -1617,6 +2042,7 @@ function syncDiagram() {
   const currentEdgeIds = new Set<string>()
   nodeIdToInstance.clear()
   edgeIdToInstance.clear()
+  repairedEdgeEnds.clear()
   const nextSyncedNames = new Map<string, string>()
   const orderedInstances = sortInstancesByZLayer(instanceNodes.value)
 
@@ -1705,6 +2131,9 @@ function syncDiagram() {
         existing.label = newLabel
       } else {
         existing.label = new TextLabel(newLabel)
+      }
+      if ('labelOverflow' in existing || ds?.labelOverflow === 'hide') {
+        existing.labelOverflow = ds?.labelOverflow === 'hide' ? 'hide' : 'grow'
       }
       if (existing instanceof RectangleNode) {
         existing.cornerRadius = visual.cornerRadius
@@ -1817,18 +2246,16 @@ function syncDiagram() {
       typeof edgeLabelConfigRaw === 'string' ? edgeLabelConfigRaw : edgeLabelConfigRaw?.text
     const edgeLabelBackground = buildModelEdgeLabelBackground(ds)
     let controlPoints = readControlPointsFromAttrs(edge.attrs)
-    if (
-      existing &&
-      existing.type === 'polyline' &&
-      edgeOpts.type === 'editable-polyline' &&
-      controlPoints.length === 0
-    ) {
-      const bends = polylineInteriorBends(existing.path)
-      if (bends.length > 0) {
-        controlPoints = bends
-        if (!edge.attrs) edge.attrs = {}
-        edge.attrs.controlPoints = bends.map(point => ({ x: point.x, y: point.y }))
-      }
+    const seededControlPoints = seedEditablePolylineControlPoints({
+      stored: controlPoints,
+      existingType: existing?.type,
+      nextType: edgeOpts.type,
+      renderedPath: existing?.path,
+    })
+    if (seededControlPoints !== controlPoints) {
+      controlPoints = seededControlPoints
+      if (!edge.attrs) edge.attrs = {}
+      edge.attrs.controlPoints = seededControlPoints.map(point => ({ x: point.x, y: point.y }))
     }
 
     if (existing) {
@@ -2037,6 +2464,7 @@ function handleCanvasClickPrioritizeEdge(event: MouseEvent) {
   event.stopImmediatePropagation()
 
   selectionBridge.selectEdgeSuppressingEvent(hitEdge.id)
+  updateFloatingStylePanel([hitEdge.id], { x: event.clientX, y: event.clientY })
 
   emit('selectCanvasElementId', hitEdge.id)
   const edgeEntity = edgeIdToInstance.get(hitEdge.id)
@@ -2046,9 +2474,78 @@ function handleCanvasClickPrioritizeEdge(event: MouseEvent) {
   }
 }
 
-function handleCanvasMouseUpSyncEditablePolyline() {
-  detectEditablePolylineControlPointChanges()
-  detectEdgeLabelLayoutChanges()
+function handleCanvasPointerDownForEdgeSync(event: MouseEvent) {
+  canvasPointerDownForEdgeSync = true
+  rendererSnapshotCommitted = false
+  canvasPointerDownPoint = { x: event.clientX, y: event.clientY }
+  floatingPanelClickClient = { x: event.clientX, y: event.clientY }
+}
+
+function renderedEdgeForSnapshot(papEdgeId: string) {
+  const edge = renderer?.getEdge(papEdgeId)
+  if (!edge) return null
+  const entity = edgeIdToInstance.get(papEdgeId)
+  const repaired = entity ? repairedEdgeEnds.get(entity.edgeId) : undefined
+  const liveFrom = isNodeEdgeEndpoint(edge.from) ? edge.from : undefined
+  const liveTo = isNodeEdgeEndpoint(edge.to) ? edge.to : undefined
+  const held = repairedEndsForSnapshot(repaired, liveFrom, liveTo)
+  if (repaired && !held && entity) repairedEdgeEnds.delete(entity.edgeId)
+  return {
+    type: edge.type,
+    controlPoints: edge.controlPoints,
+    labelPosition: edge.labelPosition,
+    labelOffset: edge.labelOffset,
+    from: held
+      ? { nodeId: `instance-${held.sourceInstanceId}` }
+      : liveFrom
+        ? {
+            nodeId: liveFrom.nodeId,
+            portId: liveFrom.portId,
+            outlineParam: liveFrom.outlineParam,
+          }
+        : undefined,
+    to: held
+      ? { nodeId: `instance-${held.targetInstanceId}` }
+      : liveTo
+        ? {
+            nodeId: liveTo.nodeId,
+            portId: liveTo.portId,
+            outlineParam: liveTo.outlineParam,
+          }
+        : undefined,
+  }
+}
+
+function persistCanvasPointerUpEdits() {
+  if (props.readOnly || !renderer) return
+  const source = props.activeDiagram?.parsedAttrs
+  if (!source) return
+  const result = buildPointerUpRendererSnapshot({
+    source,
+    edgeIdToInstance,
+    getEdgeByPapId: renderedEdgeForSnapshot,
+  })
+  if (!result.changed) return
+  emit('updateDiagram', result.next)
+}
+
+function handleCanvasMouseUpSyncEditablePolyline(event: MouseEvent) {
+  // Window mouseup also fires for tree/palette UI clicks. Only flush renderer → attrs
+  // when the gesture started on the canvas (drag-end handlers cover release-outside).
+  if (!canvasPointerDownForEdgeSync) return
+  canvasPointerDownForEdgeSync = false
+  const start = canvasPointerDownPoint
+  canvasPointerDownPoint = null
+  // History change and reconnect already wrote one renderer snapshot. A second
+  // clone here still sees pre-flush props and can put the old port back.
+  if (rendererSnapshotCommitted) {
+    rendererSnapshotCommitted = false
+    return
+  }
+  // A click does not edit the diagram. The full renderer snapshot would write
+  // auto-grown sizes, note text and resolved labels and mark a saved diagram dirty.
+  if (!canvasPointerMoved(start, { x: event.clientX, y: event.clientY })) return
+  persistCanvasPointerUpEdits()
 }
 
 function detectEdgeLabelLayoutChanges() {
@@ -2318,6 +2815,156 @@ function getCompositeRoleNameText(node: CompositeNode): string | null {
   }
 
   return visit(node.content)
+}
+
+// ── Inline editing of edge label-template properties (double click) ──
+
+type EdgeTemplatePopoverState = {
+  modelLinkId: string
+  edgeInstanceId: string
+  anchor: { x: number; y: number }
+  fields: Array<{ key: string; property: CustomProperty; value: unknown }>
+}
+
+const edgeTemplatePopover = ref<EdgeTemplatePopoverState | null>(null)
+
+/** Schema lookup for a `${key}` placeholder; keys outside the schema fall back to a string property. */
+function resolveEdgeTemplateFields(
+  modelLinkId: string,
+  edgeInstanceId: string,
+  relationKeys: string[]
+): EdgeTemplatePopoverState['fields'] {
+  const schema = getRelationCustomProperties(getBoundRelation(modelLinkId))
+  const values = getRelationScopedPropertyValues(modelLinkId, edgeInstanceId)
+  return relationKeys.map(key => {
+    const property =
+      schema.find(item => item.name === key) ?? {
+        id: `edge-template-placeholder-${key}`,
+        name: key,
+        type: 'string',
+        required: false,
+        min: null,
+        max: null,
+      }
+    const rawValue = values[key]
+    return { key, property, value: rawValue == null ? '' : rawValue }
+  })
+}
+
+function openEdgeTemplatePopover(options: {
+  modelLinkId: string
+  edgeInstanceId: string
+  placeholders: EdgeLabelTemplatePlaceholders
+  anchorWorld: { x: number; y: number }
+}) {
+  if (!renderer) return
+  const fields = resolveEdgeTemplateFields(
+    options.modelLinkId,
+    options.edgeInstanceId,
+    options.placeholders.relationKeys
+  )
+  if (fields.length === 0) return
+  const screen = renderer.worldToScreen(options.anchorWorld.x, options.anchorWorld.y)
+  edgeTemplatePopover.value = {
+    modelLinkId: options.modelLinkId,
+    edgeInstanceId: options.edgeInstanceId,
+    anchor: screen,
+    fields,
+  }
+}
+
+function commitEdgeTemplatePopover(changes: Record<string, unknown>) {
+  const state = edgeTemplatePopover.value
+  edgeTemplatePopover.value = null
+  if (!state) return
+  emit('edgeTemplatePropsCommit', state.modelLinkId, state.edgeInstanceId, changes)
+}
+
+function cancelEdgeTemplatePopover() {
+  edgeTemplatePopover.value = null
+}
+
+function handleCanvasDoubleClickEditEdgeTemplateProps(event: MouseEvent) {
+  if (!renderer || !props.activeDiagram) return
+  if (props.readOnly || props.navigationOnlyMode) return
+  if (renderer.blocksDiagramPointerAtScreen(event.clientX, event.clientY)) return
+
+  const worldPoint = renderer.screenToWorld(event.clientX, event.clientY)
+  // Papirus polyline editing wins: dblclick near a control point of a selected editable
+  // polyline removes that point (ConnectionManager.handleDoubleClick) — never intercept.
+  if (hasEdgeControlPointHit(renderer.edges.values(), worldPoint, renderer.zoom)) return
+
+  // Label hit first — same routing as the papirus dblclick handler; the body branch
+  // below covers templated edges whose label is hidden or not rendered at all.
+  const labelEdge = findEdgeByLabelHit(renderer.edges.values(), worldPoint, renderer.zoom)
+  if (labelEdge) {
+    const entity = edgeIdToInstance.get(labelEdge.id)
+    const edgeInst = entity
+      ? props.activeDiagram.parsedAttrs.instances.edges.find(item => item.id === entity.edgeId)
+      : undefined
+    if (entity && edgeInst) {
+      const ds = getEffectiveEdgeStyle(edgeInst)
+      const template = ds?.labelTemplate
+      // No template → keep the legacy behavior: papirus edits the visual attrs.label.
+      if (hasEdgeLabelTemplateText(template)) {
+        const placeholders = parseEdgeLabelTemplatePlaceholders(template)
+        const route = resolveEdgeTemplateEditRoute(placeholders)
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (route.kind === 'popover') {
+          openEdgeTemplatePopover({
+            modelLinkId: entity.modelLinkId,
+            edgeInstanceId: entity.edgeId,
+            placeholders,
+            anchorWorld: labelEdge.getLabelPosition() ?? worldPoint,
+          })
+        } else if (route.kind === 'selectLink') {
+          // `#{key}` placeholders are edited in the properties panel — select the link.
+          emit('selectCanvasElementId', labelEdge.id)
+          emit('selectLink', entity.modelLinkId)
+          emit('selectEdgeInstanceId', entity.edgeId)
+        }
+        // route.kind === 'noop' → static template, swallow the double click.
+      }
+    }
+    return
+  }
+
+  // Body hit: route a templated edge exactly like a label hit, so the popover opens
+  // wherever on the edge the user double-clicks. A single-placeholder template with an
+  // empty value renders no label at all (`buildModelEdgeDisplayLabel` → undefined), and
+  // the inline editor papirus would open writes into the *visual* label — edits that are
+  // discarded on the next sync — so interception must not depend on the label existing.
+  const bodyEdge = findTopEdgeAtPointLocal(worldPoint)
+  if (!bodyEdge) return
+  const entity = edgeIdToInstance.get(bodyEdge.id)
+  if (!entity) return
+  const edgeInst = props.activeDiagram.parsedAttrs.instances.edges.find(
+    item => item.id === entity.edgeId
+  )
+  if (!edgeInst) return
+  const ds = getEffectiveEdgeStyle(edgeInst)
+  const template = ds?.labelTemplate
+  // No template → keep the legacy behavior: papirus edits the visual attrs.label.
+  if (!hasEdgeLabelTemplateText(template)) return
+  const placeholders = parseEdgeLabelTemplatePlaceholders(template)
+  const route = resolveEdgeTemplateEditRoute(placeholders)
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (route.kind === 'popover') {
+    openEdgeTemplatePopover({
+      modelLinkId: entity.modelLinkId,
+      edgeInstanceId: entity.edgeId,
+      placeholders,
+      anchorWorld: bodyEdge.getLabelPosition() ?? worldPoint,
+    })
+  } else if (route.kind === 'selectLink') {
+    // `#{key}` placeholders are edited in the properties panel — select the link.
+    emit('selectCanvasElementId', bodyEdge.id)
+    emit('selectLink', entity.modelLinkId)
+    emit('selectEdgeInstanceId', entity.edgeId)
+  }
+  // route.kind === 'noop' → static template, swallow the double click.
 }
 
 // ── Detect label changes from inline editing ──
@@ -2627,9 +3274,8 @@ function persistHistoryLayoutFromRenderer(options?: { dirty?: boolean }): void {
     nodeIdToInstance,
     edgeIdToInstance,
     getNodeByPapId: papNodeId => renderer?.getNode(papNodeId),
-    getEdgeByPapId: papEdgeId => renderer?.getEdge(papEdgeId),
+    getEdgeByPapId: renderedEdgeForSnapshot,
   })
-  const portsChanged = applyEdgePortChangesToAttrs(next)
   let anchorsChanged = false
   const midpoints = collectHostEdgeMidpoints()
   if (midpoints.size > 0) {
@@ -2637,9 +3283,12 @@ function persistHistoryLayoutFromRenderer(options?: { dirty?: boolean }): void {
     next.instances.nodes = result.nodes
     anchorsChanged = result.changed
   }
-  const changed = layoutChanged || portsChanged || anchorsChanged
+  const changed = layoutChanged || anchorsChanged
   if (changed || options?.dirty === false) {
-    if (changed) syncEdgePortIds(next)
+    if (changed) {
+      syncEdgePortIds(next)
+      rendererSnapshotCommitted = true
+    }
     emit('updateDiagram', next, options)
   }
 }
@@ -2728,6 +3377,7 @@ function setupInteractionManager(
   if (!navOnly) {
     manager.connection.setSnapToGrid(snapEnabled.value)
     manager.connection.setAttachToOutline(attachToOutlineEnabled.value)
+    manager.connection.setEdgeEditPointsEnabled(edgeEditPointsEnabled.value)
     // Warchi persists connections via model state/events.
     // Disable papirus temporary connect history entries to avoid redo ghost edge replay.
     ;(manager.connection as unknown as { addEdge?: (edge: Edge) => void }).addEdge = (
@@ -2755,6 +3405,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
       selectEdgeInstanceId: id => emit('selectEdgeInstanceId', id),
       selectCanvasElementId: id => emit('selectCanvasElementId', id),
     })
+    updateFloatingStylePanel(elementIds, floatingPanelClickClient)
   })
 
   // Drag start → initialize group drag if enabled
@@ -2774,6 +3425,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
 
   // Drag move → keep followers and inner polyline bends aligned with the leader
   manager.drag.on('drag', () => {
+    if (floatingStylePanel.value) floatingPanelRev.value += 1
     syncGroupDragFromLeader()
     if (groupDragData) {
       rePinBoundaryGuests(groupDragData.leaderPapNodeId)
@@ -2819,6 +3471,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
   })
 
   manager.resize.on('resize', (nodeId: string) => {
+    if (floatingStylePanel.value) floatingPanelRev.value += 1
     rePinBoundaryGuests(nodeId)
   })
 
@@ -3001,10 +3654,13 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
           hostPathParam ?? 0.5
         )
       }
-      nextTick(() => {
-        detectEdgePortChanges()
-        detectEditablePolylineControlPointChanges()
-        syncEdgeAnchors({ persist: true, updateRenderer: true })
+      persistReconnectGesture({
+        remakeEndpoint: () => undefined,
+        persistAtomic: () => {
+          persistCanvasPointerUpEdits()
+          syncEdgeAnchors({ persist: true, updateRenderer: true })
+          rendererSnapshotCommitted = true
+        },
       })
       return
     }
@@ -3026,10 +3682,13 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
         : (edge.to.outlineParam ?? undefined)
 
     emit('reconnectEdge', entity.edgeId, endpoint, newInstanceId, portId, outlineParam)
-    nextTick(() => {
-      detectEdgePortChanges()
-      detectEditablePolylineControlPointChanges()
-      syncEdgeAnchors({ persist: true, updateRenderer: true })
+    persistReconnectGesture({
+      remakeEndpoint: () => undefined,
+      persistAtomic: () => {
+        persistCanvasPointerUpEdits()
+        syncEdgeAnchors({ persist: true, updateRenderer: true })
+        rendererSnapshotCommitted = true
+      },
     })
   })
 
@@ -3043,10 +3702,12 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
     window.removeEventListener('pointermove', onPointerMoveDuringControlPointDrag)
     syncEdgeAnchors({ persist: true, updateRenderer: true })
     detectEditablePolylineControlPointChanges()
+    rendererSnapshotCommitted = true
   })
 
   manager.connection.on('labelDragEnd', () => {
     detectEdgeLabelLayoutChanges()
+    rendererSnapshotCommitted = true
   })
 
   if (props.diagramLiveBroadcastEnabled) {
@@ -3090,9 +3751,15 @@ function initRenderer(
   miniMap?.setEnabled(miniMapVisible.value)
   rulersOverlay?.setEnabled(rulersEnabled.value)
   lastActiveDiagramId = props.activeDiagram?.id ?? null
+  installRightButtonPanFor(r, manager)
+  bindAltMoveOverrideEvents()
   r.getCanvas().addEventListener('click', handleCanvasClickPrioritizeEdge)
-  r.getCanvas().addEventListener('dblclick', handleCanvasDoubleClickOpenDirectory, true)
-  r.getCanvas().addEventListener('dblclick', handleCanvasDoubleClickEditCompositeField, true)
+  r.getCanvas().addEventListener('mousedown', handleCanvasPointerDownForEdgeSync)
+  removeDiagramDblclickHandlers = installDiagramDblclickCaptureHandlers(r.getCanvas(), {
+    openDirectory: handleCanvasDoubleClickOpenDirectory,
+    editCompositeField: handleCanvasDoubleClickEditCompositeField,
+    editEdgeTemplateProps: handleCanvasDoubleClickEditEdgeTemplateProps,
+  })
   window.addEventListener('mouseup', handleCanvasMouseUpSyncEditablePolyline)
 
   // Always enable interactions: when readOnly or navigationOnlyMode use navigationOnly (zoom/pan only, no edit)
@@ -3309,7 +3976,8 @@ const getCanRedo = () => canRedo.value
 // ── Drop handling ──
 const canDropModelNodeToDiagram = (modelNodeId: string): boolean => {
   const node = props.nodes.find(item => item.id === modelNodeId && !item._isDeleted)
-  if (!node) return false
+  // Нода ещё не в сторе (search-hit) — разрешаем drop; материализацию делает ModelEditor.
+  if (!node) return true
   const nodeType = props.nodeTypes.find(item => item.id === node.nodeTypeId)
   if ((nodeType?.name ?? '').trim().toLowerCase() === 'directory') {
     return true
@@ -3564,9 +4232,16 @@ function cleanupRendererBeforeDestroy(currentRenderer: DiagramRenderer) {
     flushViewport(lastActiveDiagramId)
   }
   currentRenderer.getCanvas().removeEventListener('click', handleCanvasClickPrioritizeEdge)
-  currentRenderer.getCanvas().removeEventListener('dblclick', handleCanvasDoubleClickOpenDirectory, true)
-  currentRenderer.getCanvas().removeEventListener('dblclick', handleCanvasDoubleClickEditCompositeField, true)
+  currentRenderer.getCanvas().removeEventListener('mousedown', handleCanvasPointerDownForEdgeSync)
+  removeDiagramDblclickHandlers?.()
+  removeDiagramDblclickHandlers = null
   window.removeEventListener('mouseup', handleCanvasMouseUpSyncEditablePolyline)
+  cleanupRightButtonPan?.()
+  cleanupRightButtonPan = null
+  unbindAltMoveOverrideEvents()
+  canvasPointerDownForEdgeSync = false
+  canvasPointerDownPoint = null
+  rendererSnapshotCommitted = false
   removeCompositeFieldEditor()
   renderer = null
   interactionManager = null
@@ -3576,6 +4251,7 @@ function cleanupRendererBeforeDestroy(currentRenderer: DiagramRenderer) {
   rulersOverlay = null
   nodeIdToInstance.clear()
   edgeIdToInstance.clear()
+  repairedEdgeEnds.clear()
 }
 
 useDiagramRenderer({
@@ -3607,10 +4283,11 @@ useDiagramRenderer({
     gridSize: GRID_SIZE,
     alignToNodes: alignEnabled.value,
     alignmentScreenTolerance: 40,
-    previewPathType: 'straight',
-    attachToOutline: attachToOutlineEnabled.value,
-    keymap: { deleteKeys: [] },
-    navigationOnly: props.readOnly || props.navigationOnlyMode,
+      previewPathType: 'straight',
+      attachToOutline: attachToOutlineEnabled.value,
+      edgeEditPointsEnabled: edgeEditPointsEnabled.value,
+      keymap: { deleteKeys: [] },
+      navigationOnly: props.readOnly || props.navigationOnlyMode,
   } as Parameters<DiagramRenderer['enableInteractions']>[0],
   onReady: ({ renderer: readyRenderer, interactionManager: readyInteractionManager, ...overlays }) => {
     if (!readyInteractionManager) return
@@ -3662,6 +4339,7 @@ watch(
     }
     lastActiveDiagramId = nextId
     if (nextId !== prevId) resetHistory()
+    if (nextId !== prevId) cancelEdgeTemplatePopover()
   }
 )
 
@@ -3679,11 +4357,13 @@ watch(
       alignmentScreenTolerance: 40,
       previewPathType: 'straight',
       attachToOutline: attachToOutlineEnabled.value,
+      edgeEditPointsEnabled: edgeEditPointsEnabled.value,
       keymap: { deleteKeys: [] },
       navigationOnly: navOnly,
     } as Parameters<DiagramRenderer['enableInteractions']>[0])
     setupInteractionManager(interactionManager, renderer, navOnly)
     bindInteractionEvents(interactionManager, renderer)
+    installRightButtonPanFor(renderer, interactionManager)
     emit('canvasContextChange', { renderer, interactionManager })
     syncDiagram()
     renderer.markDirty()
@@ -3795,6 +4475,16 @@ watch(
   }
 )
 
+watch(
+  () => props.edgeEditPointsEnabled,
+  next => {
+    if (next === undefined || next === edgeEditPointsEnabled.value) return
+    edgeEditPointsEnabled.value = next
+    interactionManager?.connection.setEdgeEditPointsEnabled(next)
+    renderer?.markDirty()
+  }
+)
+
 defineExpose({
   zoomIn,
   zoomOut,
@@ -3817,6 +4507,8 @@ defineExpose({
   getRulersEnabled,
   toggleLockAnchors,
   getLockAnchorsEnabled,
+  applyIntegrityEdgeEndpoints,
+  dropIntegrityEdge,
   undo,
   redo,
   getCanUndo,
@@ -3851,9 +4543,48 @@ defineExpose({
       :palette-visible="paletteVisible"
       :active-notation-id="activeNotationId"
       :components="components"
+      :allowed-node-type-ids="paletteAllowedNodeTypeIds"
       :remote-pointer-style="remotePointerScreen"
       @palette-visible-change="setPaletteVisible"
     />
+
+    <EdgeTemplatePropertiesPopover
+      v-if="edgeTemplatePopover"
+      :anchor="edgeTemplatePopover.anchor"
+      :fields="edgeTemplatePopover.fields"
+      @commit="commitEdgeTemplatePopover"
+      @cancel="cancelEdgeTemplatePopover"
+    />
+
+    <NodeFloatingStylePanel
+      v-if="floatingStylePanel && floatingStyleData && floatingPanelAnchor"
+      :target-kind="floatingStyleData.kind"
+      :anchor="{ x: floatingPanelAnchor.x, y: floatingPanelAnchor.y }"
+      :anchor-bottom-y="floatingPanelAnchor.bottomY"
+      :container-size="floatingContainerSize"
+      :current-style="floatingStyleData.style"
+      :display-name="floatingStyleData.displayName"
+      :model-entity-id="floatingStyleData.modelEntityId"
+      :is-note="floatingStyleData.isNote"
+      :component-options="floatingStyleData.componentOptions"
+      :component-id="floatingStyleData.componentId"
+      :can-restore-style="floatingStyleData.hasOverride"
+      @style-change="emit('floatingStyleChange', $event)"
+      @restore-style="emit('floatingRestoreStyle')"
+      @label-change="(modelEntityId, label) => emit('floatingLabelChange', modelEntityId, label)"
+      @bind-component="componentId => emit('floatingBindComponent', componentId)"
+      @expand="emit('floatingExpand')"
+      @close="closeFloatingStylePanel"
+    />
+
+    <div
+      v-if="hoverTooltip"
+      class="diagram-canvas__hover-tooltip"
+      role="tooltip"
+      :style="{ left: `${hoverTooltip.x + 14}px`, top: `${hoverTooltip.y + 16}px` }"
+    >
+      {{ hoverTooltip.text }}
+    </div>
 
     <div
       v-if="activeDiagram && commentsVisible && commentBadges.length"
@@ -3878,6 +4609,50 @@ defineExpose({
           name="forum"
         />
         <span class="diagram-canvas__comment-badge-count">{{ badge.count > 99 ? '99+' : badge.count }}</span>
+      </button>
+    </div>
+
+    <div v-if="integrityMarkerViews.length" class="diagram-canvas__integrity-markers">
+      <button
+        v-for="marker in integrityMarkerViews"
+        :key="`${marker.targetType}:${marker.instanceId}`"
+        type="button"
+        class="diagram-canvas__integrity-marker"
+        :class="`diagram-canvas__integrity-marker--${marker.level}`"
+        :style="{ left: `${marker.left}px`, top: `${marker.top}px` }"
+        :title="marker.title"
+        @pointerdown.stop
+        @click.stop="
+          emit('integrityMarkerClick', {
+            targetType: marker.targetType,
+            instanceId: marker.instanceId,
+          })
+        "
+      />
+    </div>
+    <div
+      v-if="integrityPopoverView"
+      class="diagram-canvas__integrity-popover"
+      :style="{ left: `${integrityPopoverView.left}px`, top: `${integrityPopoverView.top + 12}px` }"
+      @pointerdown.stop
+      @click.stop
+    >
+      <button
+        type="button"
+        class="diagram-canvas__integrity-popover-close"
+        :aria-label="t('common.close')"
+        @click.stop="emit('integrityPopoverClose')"
+      >
+        ×
+      </button>
+      <p v-for="(line, index) in integrityPopoverView.lines" :key="index">{{ line }}</p>
+      <button
+        v-if="integrityPopoverView.repair"
+        type="button"
+        class="btn btn--primary diagram-canvas__integrity-popover-action"
+        @click.stop="emit('integrityRepair')"
+      >
+        {{ integrityRepairLabel(integrityPopoverView.repair) }}
       </button>
     </div>
 </div>
@@ -3905,6 +4680,20 @@ defineExpose({
 
 .diagram-canvas--disabled {
   background: var(--surface-muted);
+}
+
+.diagram-canvas__hover-tooltip {
+  position: fixed;
+  z-index: 10002;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: pre-wrap;
 }
 
 .diagram-canvas__comment-badges {
@@ -3951,6 +4740,64 @@ defineExpose({
   height: 13px;
   opacity: 1;
   filter: brightness(0) invert(1);
+}
+
+.diagram-canvas__integrity-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.diagram-canvas__integrity-marker {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.diagram-canvas__integrity-marker--error {
+  background: var(--danger);
+}
+
+.diagram-canvas__integrity-marker--warning {
+  background: var(--warning);
+}
+
+.diagram-canvas__integrity-popover {
+  position: absolute;
+  z-index: 5;
+  max-width: 280px;
+  padding: 10px 28px 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.diagram-canvas__integrity-popover p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.diagram-canvas__integrity-popover-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.diagram-canvas__integrity-popover-action {
+  margin-top: 4px;
 }
 
 .diagram-canvas__comment-badge-count {

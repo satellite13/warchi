@@ -15,6 +15,7 @@ export type OefReuseWarningCode =
   | 'linkLabelConflict'
   | 'linkMatchedIgnoringLabel'
   | 'nodeAutoMergedFromDecision'
+  | 'linkAutoMergedFromDecision'
 
 export type OefReuseWarning = {
   code: OefReuseWarningCode
@@ -121,6 +122,24 @@ export function resolveOefEntityMatches(params: {
       continue
     }
 
+    // 0. Exporter-provided target id (`warchi:targetId`) forces a merge into that
+    //    existing node, taking priority even when reuse is disabled (like a saved
+    //    merge decision). Robust when the target no longer exists — then fall through.
+    const exporterTarget = draftNode.properties?.['warchi:targetId']
+    if (exporterTarget && activeNodeById.has(exporterTarget)) {
+      const action = actionFromPolicy(params.settings.onNodeMatch)
+      nodes[draftNode.sourceElementId] = { action, id: exporterTarget }
+      resolvedNodeRealIds.set(draftNode.sourceElementId, exporterTarget)
+      bump(summary, 'nodes', action)
+      warnings.push({
+        code: 'nodeAutoMergedFromDecision',
+        sourceId: draftNode.sourceElementId,
+        message: `Entity "${draftNode.sourceElementId}" merged into existing node marked by the exporter (warchi:targetId)`,
+        candidateIds: [exporterTarget],
+      })
+      continue
+    }
+
     // 1. Persisted merge decision wins unconditionally (even when reuse is disabled):
     //    this entity was already merged into an existing node by a previous validation
     //    run — never create a duplicate again.
@@ -203,6 +222,22 @@ export function resolveOefEntityMatches(params: {
       continue
     }
 
+    // 0. Exporter-provided target id (`warchi:targetId`) forces a merge into that
+    //    existing link, taking priority even when reuse is disabled.
+    const exporterLinkTarget = draftLink.properties?.['warchi:targetId']
+    if (exporterLinkTarget && activeLinkById.has(exporterLinkTarget)) {
+      const action = actionFromPolicy(params.settings.onLinkMatch)
+      links[draftLink.sourceRelationshipId] = { action, id: exporterLinkTarget }
+      bump(summary, 'links', action)
+      warnings.push({
+        code: 'linkAutoMergedFromDecision',
+        sourceId: draftLink.sourceRelationshipId,
+        message: `Relationship "${draftLink.sourceRelationshipId}" merged into existing link marked by the exporter (warchi:targetId)`,
+        candidateIds: [exporterLinkTarget],
+      })
+      continue
+    }
+
     if (params.settings.linksMode !== 'reuseMatching') {
       links[draftLink.sourceRelationshipId] = { action: 'create' }
       bump(summary, 'links', 'create')
@@ -216,7 +251,7 @@ export function resolveOefEntityMatches(params: {
       links[draftLink.sourceRelationshipId] = { action, id: decisionTarget }
       bump(summary, 'links', action)
       warnings.push({
-        code: 'nodeAutoMergedFromDecision',
+        code: 'linkAutoMergedFromDecision',
         sourceId: draftLink.sourceRelationshipId,
         message: `Relationship "${draftLink.sourceRelationshipId}" merged into existing link by a saved decision`,
         candidateIds: [decisionTarget],

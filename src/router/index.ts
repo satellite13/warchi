@@ -46,6 +46,11 @@ const router = createRouter({
           component: () => import('../views/AdminDeletedView.vue'),
         },
         {
+          path: 'audit',
+          name: 'admin-audit',
+          component: () => import('../views/AdminAuditView.vue'),
+        },
+        {
           path: 'diagram-locks',
           name: 'admin-diagram-locks',
           component: () => import('../views/AdminDiagramLocksView.vue'),

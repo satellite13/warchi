@@ -55,6 +55,43 @@ export interface OwnedTypeResponse extends BaseEntityResponse {
   canEdit?: boolean | null
 }
 
+/** Использование диаграммы: любое значение > 0 откладывает автоудаление из корзины. */
+export interface DiagramUsageSummary {
+  comments: number
+  favorites: number
+  previewLinks: number
+}
+
+/** Soft-deleted diagram row in the admin trash (`purgeAt = deletedAt + trash retention`). */
+export interface DiagramTrashItem {
+  id: string
+  name: string
+  version: string
+  modelId: string
+  modelName: string
+  ownerId: string
+  notationId: string
+  nodeId: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  deletedAt: string | null
+  purgeAt: string | null
+  dependencies?: DiagramUsageSummary
+}
+
+/** Single audit trail row (`audit_log`): who changed what entity row and when. */
+export interface AuditLogItem {
+  id: string
+  tableName: string
+  operation: 'INSERT' | 'UPDATE' | 'DELETE' | string
+  rowId: string
+  oldValues: string | null
+  newValues: string | null
+  changedById: string | null
+  changedByEmail?: string | null
+  changedAt: string | null
+}
+
 // ── Users ──
 
 export interface UserRequest {

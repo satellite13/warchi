@@ -48,6 +48,21 @@ const { t } = useI18n()
           {{ t('admin.tabDeleted') }}
         </RouterLink>
         <RouterLink
+          to="/admin/audit"
+          class="admin-tabs__link"
+          :class="{ 'admin-tabs__link--active': route.path.startsWith('/admin/audit') }"
+        >
+          <svg class="admin-tabs__icon" viewBox="0 0 18 18" fill="none">
+            <path
+              d="M3 4h12M3 9h12M3 14h7"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+            />
+          </svg>
+          {{ t('admin.tabAudit') }}
+        </RouterLink>
+        <RouterLink
           to="/admin/diagram-locks"
           class="admin-tabs__link"
           :class="{ 'admin-tabs__link--active': route.path.startsWith('/admin/diagram-locks') }"

@@ -24,6 +24,7 @@ import {
 } from '../composables/diagramCopyIssueText'
 import { isDiagramNameVersionConflict, useDiagramCopyWizard } from '../composables/useDiagramCopyWizard'
 import { useLazyFolderTree } from '../composables/useLazyFolderTree'
+import { parseModelSyncConfig } from '../utils/modelSyncConfig'
 import DiagramCopyFolderPicker from './DiagramCopyFolderPicker.vue'
 
 const props = defineProps<{
@@ -140,8 +141,22 @@ async function loadCatalog(generation: number): Promise<boolean> {
   }
 }
 
+const targetSync = computed(() =>
+  parseModelSyncConfig(
+    wizard.availableModels.value.find(model => model.id === wizard.targetModelId.value)?.attrs
+  )
+)
+
+/** Sync-managed target: the only valid place is the Views branch, so start there. */
+function defaultFolderIdFor(modelId: string): string | null {
+  const config = parseModelSyncConfig(
+    wizard.availableModels.value.find(model => model.id === modelId)?.attrs
+  )
+  return config.autoManaged ? config.defaultDiagramNodeId : null
+}
+
 async function loadFolders(modelId: string): Promise<void> {
-  wizard.folderNodeId.value = null
+  wizard.folderNodeId.value = defaultFolderIdFor(modelId)
   wizard.createParentNodeId.value = null
   folderTree.setModel(modelId)
   if (!modelId) return
@@ -169,6 +184,10 @@ async function initialize(): Promise<void> {
   }
   if (!isCurrentInitialize(generation)) return
   await wizard.open(props.sourceDiagramId)
+  // open() resets the folder; restore the Views default for a sync-managed target.
+  if (isCurrentInitialize(generation)) {
+    wizard.folderNodeId.value = defaultFolderIdFor(wizard.targetModelId.value)
+  }
 }
 
 function invalidateInitialize(): void {
@@ -330,7 +349,10 @@ watch(
         </div>
         <DiagramCopyFolderPicker
           v-model="wizard.folderNodeId.value"
+          :model-id="wizard.targetModelId.value"
           :folder-tree="folderTree"
+          :sync-managed="targetSync.autoManaged"
+          :views-folder-id="targetSync.defaultDiagramNodeId"
         />
       </div>
 

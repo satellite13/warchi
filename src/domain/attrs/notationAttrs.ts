@@ -656,6 +656,8 @@ export type TypeAttrs = {
    * служит значением по умолчанию при OEF-импорте (узлы получают system.hideInTree)
    */
   hideInTree?: boolean
+  /** Соседние узлы этого типа могут называться одинаково. */
+  allowDuplicateName?: boolean
   /** System marker (e.g. Directory root type); preserved round-trip */
   system?: TypeSystemAttrs
   /** Legacy system Directory marker companion to `system: true` */
@@ -766,6 +768,9 @@ export const parseTypeAttrs = (attrs: string | null): TypeAttrs => {
     if (record.hideInTree === true) {
       result.hideInTree = true
     }
+    if (record.allowDuplicateName === true) {
+      result.allowDuplicateName = true
+    }
     if (typeof record.icon === 'string' && record.icon.trim().length > 0) {
       result.icon = record.icon.trim()
     }
@@ -819,6 +824,9 @@ export const serializeTypeAttrs = (attrs: TypeAttrs): string => {
   }
   if (attrs.hideInTree === true) {
     result.hideInTree = true
+  }
+  if (attrs.allowDuplicateName === true) {
+    result.allowDuplicateName = true
   }
   if (typeof attrs.icon === 'string' && attrs.icon.trim().length > 0) {
     result.icon = attrs.icon.trim()

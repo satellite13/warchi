@@ -5,6 +5,11 @@ import {
 } from '../utils/applyPendingDiagramSwitch'
 import { removeOrphanEdgeAnchors } from '../utils/edgeAnchorSync'
 import type { EditorDiagram, ModelEditorState } from '../types'
+import {
+  captureRowsRestorePoint,
+  isTreeFolderAlive,
+  type ModelTreeHistory,
+} from './useModelTreeHistory'
 import type { DiagramNodeInstance } from '../modelAttrs'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
@@ -45,6 +50,8 @@ export function useModelEditorEntityDelete(options: {
   isEdgeAnchorModelNodeId: (nodeId: string) => boolean
   copySelectedNotesToClipboard: () => boolean
   pasteCopiedNotes: () => boolean
+  treeHistory?: ModelTreeHistory
+  onTreeRowsRestored?: (rows: { kind: 'nodes' | 'links' | 'diagrams'; row: { id: string } }[]) => void
 }) {
   const showLinkDeleteModal = ref(false)
   const pendingDeleteLinkId = ref<string | null>(null)
@@ -389,7 +396,33 @@ export function useModelEditorEntityDelete(options: {
       cancelDiagramDelete()
       return
     }
+    const history = options.treeHistory
+    const canvas = history?.snapshotCanvas()
+    const folderId =
+      options.state.value.diagrams.find(item => item.id === diagramId)?.nodeId ?? null
+    const folderLoaded =
+      folderId != null && options.state.value.nodes.some(node => node.id === folderId)
+    const restorePoint = history ? captureRowsRestorePoint(() => options.state.value) : null
     options.markDiagramDeleted(diagramId)
+    const restore = restorePoint?.finish() ?? null
+    if (history && restore) {
+      const folderAlive = (): boolean =>
+        isTreeFolderAlive(options.state.value.nodes, folderId, folderLoaded)
+      history.push(
+        {
+          undo: () => {
+            if (!folderAlive()) return false
+            const rows = restore()
+            options.onTreeRowsRestored?.(rows)
+          },
+          redo: () => {
+            options.markDiagramDeleted(diagramId)
+            restore.resync()
+          },
+        },
+        canvas
+      )
+    }
     cancelDiagramDelete()
   }
 

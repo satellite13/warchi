@@ -13,6 +13,7 @@ export type ModelToolbarState = {
   rulersEnabled: boolean
   lockAnchorsEnabled: boolean
   attachToOutlineEnabled: boolean
+  edgeEditPointsEnabled: boolean
   commentsVisible: boolean
   canvasSettingsVisible: boolean
   paletteVisible: boolean
@@ -41,6 +42,7 @@ export function useModelToolbarState(
   const rulersEnabled = ref(true)
   const lockAnchorsEnabled = ref(true)
   const attachToOutlineEnabled = ref(true)
+  const edgeEditPointsEnabled = ref(true)
   const commentsVisible = ref(true)
   const selectionSyncEnabled = ref(true)
   const canvasSettingsVisible = ref(true)
@@ -60,6 +62,7 @@ export function useModelToolbarState(
       rulersEnabled,
       lockAnchorsEnabled,
       attachToOutlineEnabled,
+      edgeEditPointsEnabled,
       commentsVisible,
       canvasSettingsVisible,
       paletteVisible,
@@ -133,6 +136,13 @@ export function useModelToolbarState(
         disabled: !hasActiveDiagram.value,
       },
       {
+        icon: 'linear_scale',
+        event: 'toggle-edge-edit-points',
+        title: t('toolbar.edgeEditPoints'),
+        active: edgeEditPointsEnabled.value,
+        disabled: !hasActiveDiagram.value,
+      },
+      {
         icon: 'join_inner',
         event: 'toggle-auto-link-in-groups',
         title: t('models.autoLinkInGroups'),
@@ -173,6 +183,7 @@ export function useModelToolbarState(
     rulersEnabled,
     lockAnchorsEnabled,
     attachToOutlineEnabled,
+    edgeEditPointsEnabled,
     commentsVisible,
     selectionSyncEnabled,
     canvasSettingsVisible,

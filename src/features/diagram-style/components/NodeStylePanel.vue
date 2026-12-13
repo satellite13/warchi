@@ -532,7 +532,7 @@ function iconConfig() {
 const {
   iconName, iconPlacement, iconWidth, iconHeight, iconInset, iconStrokeColor, iconFillColor,
   nodeShape, label, fillColor, fillOpacity, strokeColor, strokeOpacity, strokeWidth,
-  cornerRadius, cornerCut, opacity, lineStyle, lineDashPattern, labelTemplate, showLabel, labelColor, labelOpacity,
+  cornerRadius, cornerCut, opacity, lineStyle, lineDashPattern, labelTemplate, tooltipTemplate, labelOverflow, showLabel, labelColor, labelOpacity,
   labelFontSize, labelInset, labelAlign, labelVerticalAlign, labelPlacement, labelGap, nodeWidth, nodeHeight, lockTransform, contentInset,
   contentInsetScale,
   nodePortsTop, nodePortsBottom, nodePortsLeft, nodePortsRight,
@@ -969,6 +969,18 @@ function handleLabelChange(value: string) {
       node.label = undefined;
     }
   });
+}
+
+function handleLabelOverflowChange(value: string) {
+  labelOverflow.value = value === "hide" ? "hide" : "grow";
+  resetComponentPreset();
+  if (props.selectedElementId && props.renderer) {
+    const node = props.renderer.getNode(props.selectedElementId);
+    if (node && "labelOverflow" in node) {
+      node.labelOverflow = labelOverflow.value === "hide" ? "hide" : "grow";
+    }
+  }
+  emitNodeStyle();
 }
 
 function handleShowLabelChange(value: boolean) {
@@ -1968,6 +1980,16 @@ function handleEdgeEndMarkerFillOpacityChange(value: string) {
           >
                 <LabeledFieldRow :label="t('nodeStyle.showLabel')">
                   <ToggleSwitch :model-value="showLabel" @update:model-value="handleShowLabelChange" />
+                </LabeledFieldRow>
+                <LabeledFieldRow :label="t('nodeStyle.labelOverflow')">
+                  <select
+                    class="form-select form-select--sm"
+                    :value="labelOverflow"
+                    @change="handleLabelOverflowChange(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="grow">{{ t("nodeStyle.labelOverflowGrow") }}</option>
+                    <option value="hide">{{ t("nodeStyle.labelOverflowHide") }}</option>
+                  </select>
                 </LabeledFieldRow>
                 <div class="sp-field">
                   <input class="form-input form-input--sm" :value="label" :placeholder="t('nodeStyle.labelTextPlaceholder')" @input="handleLabelChange(($event.target as HTMLInputElement).value)">

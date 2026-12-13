@@ -103,6 +103,9 @@ export const commonMessages = {
       scrollRight: 'Прокрутить вправо',
       lockLinkAnchors: 'Закрепить точки связей',
       outline: 'Связь по контуру. Протянуть: ручка «+» на ноде или Shift + перетаскивание',
+      edgeEditPointsShort: 'Точки редактирования связей',
+      edgeEditPoints:
+        'Точки редактирования связей. Выбранная связь: точки перелома на каждой линии',
       comments: 'Комментарии на диаграмме',
       exportDiagramPng: 'Экспорт диаграммы в PNG',
       exportDiagramSvg: 'Экспорт диаграммы в SVG',
@@ -283,6 +286,8 @@ export const commonMessages = {
       scrollRight: 'Scroll right',
       lockLinkAnchors: 'Lock link anchors',
       outline: 'Link by contour. Drag the + handle on a node, or Shift+drag',
+      edgeEditPointsShort: 'Edge edit points',
+      edgeEditPoints: 'Edge edit points. Selected link: bend points on every line',
       comments: 'Comments on diagram',
       exportDiagramPng: 'Export diagram to PNG',
       exportDiagramSvg: 'Export diagram to SVG',

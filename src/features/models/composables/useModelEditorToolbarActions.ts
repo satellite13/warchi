@@ -17,6 +17,7 @@ export function useModelEditorToolbarActions(options: {
   activeDiagram: ComputedRef<EditorDiagram | null>
   alignEnabled: Ref<boolean>
   attachToOutlineEnabled: Ref<boolean>
+  edgeEditPointsEnabled?: Ref<boolean>
   autoLinkInGroups: Ref<boolean>
   canInspectDiagramJson: ComputedRef<boolean>
   checkPermission: (input: {
@@ -167,6 +168,12 @@ export function useModelEditorToolbarActions(options: {
       }
       case 'toggle-outline': {
         options.attachToOutlineEnabled.value = !options.attachToOutlineEnabled.value
+        break
+      }
+      case 'toggle-edge-edit-points': {
+        if (options.edgeEditPointsEnabled) {
+          options.edgeEditPointsEnabled.value = !options.edgeEditPointsEnabled.value
+        }
         break
       }
       case 'toggle-auto-link-in-groups': {

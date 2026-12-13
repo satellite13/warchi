@@ -231,6 +231,17 @@ export type DiagramStyle = {
   labelTemplate?: string
   /** When false, do not draw the node label on the canvas. Default: true (absent = show). */
   showLabel?: boolean
+  /**
+   * Centered label behavior when it does not fit the node: 'grow' (default)
+   * enlarges the node, 'hide' keeps the size and skips the overflowing text
+   * (hover tooltips can reveal it). Papirus NodeOptions.labelOverflow.
+   */
+  labelOverflow?: 'grow' | 'hide'
+  /**
+   * Template for the canvas hover tooltip. When absent, the tooltip falls back
+   * to the resolved node label.
+   */
+  tooltipTemplate?: string
   // Composite-only fields
   compositeContent?: CompositeSerializedCComponent
   compositeShapeType?:
@@ -521,6 +532,9 @@ const normalizeDiagramStyle = (value: unknown): DiagramStyle | undefined => {
   if (customScaleSlice) style.customScaleSlice = customScaleSlice
   if (typeof value.labelTemplate === 'string') style.labelTemplate = value.labelTemplate
   if (typeof value.showLabel === 'boolean') style.showLabel = value.showLabel
+  if (value.labelOverflow === 'grow' || value.labelOverflow === 'hide')
+    style.labelOverflow = value.labelOverflow
+  if (typeof value.tooltipTemplate === 'string') style.tooltipTemplate = value.tooltipTemplate
   const compositeContent = normalizeCompositeContent(value.compositeContent)
   if (compositeContent) style.compositeContent = compositeContent
   const allowedCompositeShapes: DiagramStyle['compositeShapeType'][] = [

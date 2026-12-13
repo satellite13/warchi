@@ -114,6 +114,7 @@ export function createDiagramNode(options: CreateDiagramNodeOptions): DiagramNod
     ...(ds?.labelPlacement ? { labelPlacement: ds.labelPlacement as LabelPlacement } : {}),
     ...(typeof ds?.labelGap === 'number' ? { labelGap: ds.labelGap } : {}),
     ...(ds?.lockTransform === true ? { resizeHandlesEnabled: false } : {}),
+    ...(ds?.labelOverflow === 'hide' ? { labelOverflow: 'hide' as const } : {}),
   }
   const commonOptions = {
     ...commonBase,

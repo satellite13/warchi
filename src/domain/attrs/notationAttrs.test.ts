@@ -59,6 +59,21 @@ describe('notationAttrs composite schema', () => {
     expect(parsed.diagramStyle?.lockTransform).toBe(true)
   })
 
+  it('round-trips labelOverflow and tooltipTemplate on diagramStyle', () => {
+    const parsed = parseEntityAttrs(
+      serializeEntityAttrs({
+        tags: [],
+        customProperties: [],
+        diagramStyle: { labelOverflow: 'hide', tooltipTemplate: '#{badgeTitle}' },
+      })
+    )
+    expect(parsed.diagramStyle?.labelOverflow).toBe('hide')
+    expect(parsed.diagramStyle?.tooltipTemplate).toBe('#{badgeTitle}')
+
+    const dropped = parseEntityAttrs(JSON.stringify({ diagramStyle: { labelOverflow: 'shrink' } }))
+    expect(dropped.diagramStyle?.labelOverflow).toBeUndefined()
+  })
+
   it('round-trips cornerCut on diagramStyle', () => {
     const parsed = parseEntityAttrs(
       serializeEntityAttrs({

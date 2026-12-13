@@ -39,6 +39,8 @@ describe('useModelToolbarState', () => {
       expect(state.rulersEnabled.value).toBe(true)
       expect(state.lockAnchorsEnabled.value).toBe(true)
       expect(state.attachToOutlineEnabled.value).toBe(true)
+      expect(state.edgeEditPointsEnabled.value).toBe(true)
+      expect(state.canvasToggleButtons.value.some(button => button.event === 'toggle-edge-edit-points')).toBe(true)
       expect(state.selectionSyncEnabled.value).toBe(true)
       expect(state.canvasSettingsVisible.value).toBe(true)
       expect(state.paletteVisible.value).toBe(true)

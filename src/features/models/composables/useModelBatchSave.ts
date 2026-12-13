@@ -466,3 +466,22 @@ export function applyBatchRemapping(
     }
   }
 }
+
+/** Открытая диаграмма и узел держат старый id, пока batch-save не подменит его на серверный. */
+export function remapOpenIds(
+  open: {
+    diagramId: string | null
+    nodeId: string | null
+    modelNodeIds: readonly string[]
+  },
+  maps: {
+    nodeIdMap: Record<string, string>
+    diagramIdMap: Record<string, string>
+  }
+): { diagramId: string | null; nodeId: string | null; modelNodeIds: string[] } {
+  return {
+    diagramId: (open.diagramId && maps.diagramIdMap[open.diagramId]) || open.diagramId,
+    nodeId: (open.nodeId && maps.nodeIdMap[open.nodeId]) || open.nodeId,
+    modelNodeIds: open.modelNodeIds.map(id => maps.nodeIdMap[id] ?? id),
+  }
+}

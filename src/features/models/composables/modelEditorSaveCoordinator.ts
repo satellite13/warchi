@@ -38,6 +38,11 @@ type ExecuteModelEditorSaveOptions = {
   remoteCascadeConflictLinkIds?: ReadonlySet<string>
   onProgress: (msg: string) => void
   scheduleSaveErrorClear: () => void
+  onIdsRemapped?: (maps: {
+    nodeIdMap: Record<string, string>
+    linkIdMap: Record<string, string>
+    diagramIdMap: Record<string, string>
+  }) => void
 }
 
 const t = (key: string, params?: Record<string, unknown>): string =>
@@ -116,6 +121,7 @@ export async function executeModelEditorSave(
           return false
         }
         applyBatchRemapping(batchResult.data, nodes, links, diagrams, batchRequest)
+        options.onIdsRemapped?.(batchResult.data)
         await refreshBatchSavedEntityTimestamps(
           { nodes, links, diagrams },
           batchRequest,

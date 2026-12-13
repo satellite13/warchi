@@ -10,7 +10,11 @@ import {
   createModelEditorLoadProgressTracker,
   type ModelEditorLoadProgress,
 } from '../utils/modelEditorLoadProgress'
-import type { BatchConflictItem, DiagramNameVersionConflict } from './useModelBatchSave'
+import {
+  remapOpenIds,
+  type BatchConflictItem,
+  type DiagramNameVersionConflict,
+} from './useModelBatchSave'
 import { toEditorDiagram } from './modelEditorMappers'
 import {
   loadModelEditorCatalog,
@@ -77,6 +81,11 @@ type ModelEditorReturn = {
   /** Becomes true once model metadata, root children and slim diagrams form a usable shell. */
   initialSnapshotReady: Ref<boolean>
   saveChanges: () => Promise<boolean>
+  /** После batch-save подменяет открытые id на серверные, чтобы диаграмма не закрылась. */
+  bindOpenSelectionRemap: (
+    read: () => { diagramId: string | null; nodeId: string | null; modelNodeIds: readonly string[] },
+    write: (next: { diagramId: string | null; nodeId: string | null; modelNodeIds: string[] }) => void
+  ) => void
   /** Show saving toast before heavy pre-save work (flush/validate). */
   startSave: () => void
   finishSave: () => void
@@ -490,6 +499,29 @@ export const useModelEditor = (): ModelEditorReturn => {
     return !errorMessage.value
   }
 
+  let remapOpenSelection:
+    | ((maps: {
+        nodeIdMap: Record<string, string>
+        linkIdMap: Record<string, string>
+        diagramIdMap: Record<string, string>
+      }) => void)
+    | null = null
+
+  const bindOpenSelectionRemap = (
+    read: () => {
+      diagramId: string | null
+      nodeId: string | null
+      modelNodeIds: readonly string[]
+    },
+    write: (next: {
+      diagramId: string | null
+      nodeId: string | null
+      modelNodeIds: string[]
+    }) => void
+  ): void => {
+    remapOpenSelection = maps => write(remapOpenIds(read(), maps))
+  }
+
   const saveChanges = async (): Promise<boolean> => {
     if (!model.value) return false
     if (saveOperationActive) return false
@@ -514,6 +546,7 @@ export const useModelEditor = (): ModelEditorReturn => {
           saveProgress.value = msg
         },
         scheduleSaveErrorClear,
+        onIdsRemapped: maps => remapOpenSelection?.(maps),
       })
 
       if (!success) {
@@ -646,6 +679,7 @@ export const useModelEditor = (): ModelEditorReturn => {
     whenCatalogReady,
     whenBackgroundReady,
     saveChanges,
+    bindOpenSelectionRemap,
     startSave,
     finishSave,
     markNodeDirty,

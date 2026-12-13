@@ -4,8 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.26.9] - 2026-12-13
+
 ### Added
 
+- The editor header overflows extra actions into a ⋯ menu, centers the toolbar on the canvas, and keeps view-only, draft, and version status on the right edge.
 - Clicking a shape or a link opens a quick style panel on the canvas. A toolbar button turns it on and off, and expand opens the full style tab on the right.
 - A node type has a Duplicate names flag: sibling nodes of that type may share a name.
 - Model tree folders are yellow and diagrams are blue.
@@ -20,8 +23,13 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Draft sync is icon-only (`local` / `synced`) with a tooltip; the header no longer shows “saved locally” or “synced” labels.
 - Model, diagram, node, and link names may be up to 1024 characters.
 - The validation report includes diagram integrity and opens the canvas with markers.
+
+### Fixed
+
+- Spectator and lock-holder avatars stay in the header; a lock-epoch refresh no longer clears the spectator list.
 
 ## [0.26.8] - 2026-11-24
 

@@ -723,7 +723,7 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 2px solid #fff;
+  border: 2px solid color-mix(in srgb, var(--base-text) 32%, var(--surface));
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
@@ -732,11 +732,17 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   overflow: hidden;
 }
 
+.fsp-swatch:hover,
+.fsp-swatch:focus-visible {
+  border-color: var(--primary);
+}
+
 .fsp-swatch::-webkit-color-swatch-wrapper {
   padding: 0;
 }
 
-.fsp-swatch::-webkit-color-swatch {
+.fsp-swatch::-webkit-color-swatch,
+.fsp-swatch::-moz-color-swatch {
   border: none;
   border-radius: 50%;
 }

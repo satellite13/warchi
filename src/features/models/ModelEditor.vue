@@ -17,6 +17,9 @@ import MigrateNotationModal from './components/modals/MigrateNotationModal.vue'
 import NoteEditorModal from './components/modals/NoteEditorModal.vue'
 import OefImportReportModal from './components/modals/OefImportReportModal.vue'
 import DiagramImageShareModal from './components/DiagramImageShareModal.vue'
+import ModelDraftRestoreModal from './components/ModelDraftRestoreModal.vue'
+import type { ModelDraftChange } from './utils/modelDraftChanges'
+import { modelDraftChangeKey } from './utils/modelDraftChanges'
 import { SvgExporter, DiagramRenderer, InteractionManager } from '@ngroznykh/papirus'
 import {
   createId,
@@ -212,8 +215,13 @@ const {
   resolveBatchSaveOverwrite,
   dismissBatchSaveConflict,
   pendingModelDraft,
-  applyModelDraft,
-  rejectModelDraft,
+  pendingDraftChanges,
+  draftPromptDismissed,
+  restoreDraftChange,
+  discardDraftChange,
+  dismissDraftPrompt,
+  forgetModelDraft,
+  offerModelDraft,
   scheduleDraftSave,
   persistModelDraft,
   partialStore,
@@ -381,7 +389,7 @@ const scopedReload = useModelScopedReload({
     return snapshot
   },
   presentUnsavedDraft: snapshot => {
-    pendingModelDraft.value = snapshot
+    offerModelDraft(snapshot)
   },
   t: key => t(key),
 })
@@ -460,6 +468,57 @@ const { canShare: canShareModel } = useCanShare(model, {
 const diagramCanvasRef = ref<InstanceType<typeof ModelDiagramCanvas> | null>(null)
 const workspaceLayoutRef = ref<{ setRightCollapsed: (value: boolean) => void } | null>(null)
 const treePanelRef = ref<InstanceType<typeof ModelTreePalettePanel> | null>(null)
+const focusedDraftToken = ref<string | null>(null)
+const showDraftPrompt = computed(
+  () => !draftPromptDismissed.value && pendingDraftChanges.value.length > 0
+)
+
+function focusDraftChange(change: ModelDraftChange): void {
+  activeRightTab.value = 'properties'
+  if (change.kind === 'diagram') {
+    applyDiagramSelection(change.id)
+    void nextTick(() => treePanelRef.value?.focusDiagram?.(change.id))
+    return
+  }
+  if (change.kind === 'node') {
+    selectedModelLinkId.value = null
+    selectedNodeId.value = change.id
+    selectedModelNodeIds.value = [change.id]
+    void nextTick(() => treePanelRef.value?.focusNode?.(change.id))
+    return
+  }
+  if (change.kind === 'link') {
+    const diagram = state.value.diagrams.find(
+      item =>
+        !item._isDeleted &&
+        item.parsedAttrs.instances.edges.some(edge => edge.modelLinkId === change.id)
+    )
+    if (diagram) applyDiagramSelection(diagram.id)
+    selectedNodeId.value = null
+    selectedModelNodeIds.value = []
+    selectedModelLinkId.value = change.id
+  }
+}
+
+function focusSingleDraftChange(): void {
+  if (draftPromptDismissed.value || isLoading.value) return
+  const changes = pendingDraftChanges.value
+  if (changes.length !== 1) return
+  const change = changes[0]
+  if (!change || !pendingModelDraft.value) return
+  const token = [
+    pendingModelDraft.value.model.id,
+    pendingModelDraft.value.savedAt,
+    modelDraftChangeKey(change),
+  ].join(':')
+  if (focusedDraftToken.value === token) return
+  focusedDraftToken.value = token
+  void nextTick(() => focusDraftChange(change))
+}
+
+watch(pendingDraftChanges, () => {
+  focusSingleDraftChange()
+})
 const showDiagramCopyWizard = ref(false)
 const sourceDiagramIdForCopy = ref('')
 const diagramCopySuccess = ref(false)
@@ -3165,6 +3224,7 @@ let pendingRoute: RouteLocationRaw | null = null
 
 const confirmLeave = () => {
   showLeaveDialog.value = false
+  forgetModelDraft()
   allowLeave.value = true
   if (pendingRoute) {
     const next = pendingRoute
@@ -3853,15 +3913,14 @@ onBeforeUnmount(() => {
     @confirm="confirmLeave"
   />
 
-  <ConfirmModal
-    v-if="pendingModelDraft"
-    :title="t('models.draftTitle')"
-    :message="t('models.draftRestoreMessage')"
-    :cancel-label="t('models.draftUseServer')"
-    :confirm-label="t('models.draftRestore')"
-    max-width="460px"
-    @close="rejectModelDraft"
-    @confirm="applyModelDraft"
+  <ModelDraftRestoreModal
+    v-if="showDraftPrompt && pendingModelDraft"
+    :model-name="model?.name || pendingModelDraft.model.name"
+    :saved-at="pendingModelDraft.savedAt"
+    :changes="pendingDraftChanges"
+    @close="dismissDraftPrompt"
+    @restore="restoreDraftChange"
+    @discard="discardDraftChange"
   />
 
   <DiagramJsonModal

@@ -247,6 +247,8 @@ The **Save** button on the toolbar is active when there are unsaved changes. The
 
 When switching or closing a diagram with unsaved changes, the system will prompt to save, discard, or return to editing.
 
+If the browser kept a local draft, the next time the model opens it lists each object — model, diagram, node, or link — as new, changed, or deleted. Each object can be restored on its own or left as the server copy. Decide later closes the list and keeps the draft.
+
 ### Save conflict
 
 If you and another user **changed the same node, link, or diagram** so the server already has a newer version, clicking **Save** may **abort** the batch save so other people’s edits are not overwritten silently. A **Save conflict** dialog opens:

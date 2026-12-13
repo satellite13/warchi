@@ -43,6 +43,7 @@ export const diagramMessages = {
       paletteIcon: 'Иконка для палитры',
       paletteIconHint:
         'Если задана, в палитре показывается она, а не иконка фигуры. Пусто — как на фигуре.',
+      paletteColor: 'Цвет кнопки в палитре',
       tags: 'Теги',
       compositeLabel: 'Составная метка',
       resultLabel: 'Результат',
@@ -374,6 +375,7 @@ export const diagramMessages = {
       paletteIcon: 'Palette icon',
       paletteIconHint:
         'When set, the palette uses this icon instead of the figure icon. Empty — same as the figure.',
+      paletteColor: 'Palette button color',
       tags: 'Tags',
       compositeLabel: 'Composite label',
       resultLabel: 'Result',

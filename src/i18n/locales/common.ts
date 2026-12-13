@@ -106,6 +106,8 @@ export const commonMessages = {
       edgeEditPointsShort: 'Точки редактирования связей',
       edgeEditPoints:
         'Точки редактирования связей. Выбранная связь: точки перелома на каждой линии',
+      floatingStyle: 'Быстрая панель',
+      floatingStyleHint: 'Показывать быструю панель стиля при выборе фигуры или связи',
       comments: 'Комментарии на диаграмме',
       exportDiagramPng: 'Экспорт диаграммы в PNG',
       exportDiagramSvg: 'Экспорт диаграммы в SVG',
@@ -289,6 +291,8 @@ export const commonMessages = {
       outline: 'Link by contour. Drag the + handle on a node, or Shift+drag',
       edgeEditPointsShort: 'Edge edit points',
       edgeEditPoints: 'Edge edit points. Selected link: bend points on every line',
+      floatingStyle: 'Quick panel',
+      floatingStyleHint: 'Show the quick style panel when a shape or a link is selected',
       comments: 'Comments on diagram',
       exportDiagramPng: 'Export diagram to PNG',
       exportDiagramSvg: 'Export diagram to SVG',

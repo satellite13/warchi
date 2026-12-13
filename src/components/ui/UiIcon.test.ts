@@ -33,4 +33,12 @@ describe('UiIcon', () => {
     await wrapper.setProps({ name: 'edit' })
     expect(wrapper.find('img').attributes('src')).toBe('/icons/edit.svg')
   })
+
+  it('paints a tinted icon with a mask instead of an img', () => {
+    const wrapper = mount(UiIcon, { props: { name: 'folder', tint: true } })
+    expect(wrapper.find('img').exists()).toBe(false)
+    const tinted = wrapper.find('.ui-icon--tint')
+    expect(tinted.exists()).toBe(true)
+    expect(tinted.attributes('style')).toContain('/icons/folder.svg')
+  })
 })

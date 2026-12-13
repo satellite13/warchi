@@ -36,6 +36,12 @@ import {
   resolveDiagramNodeShape,
 } from '@/features/diagram/diagramNodeFactory'
 import { buildModelDiagramContextMenu } from './diagram/buildModelDiagramContextMenu'
+import NodeFloatingStylePanel from './diagram/NodeFloatingStylePanel.vue'
+import { anchorAbove } from './diagram/floatingPanelAnchor'
+import {
+  resolveFloatingStylePanelTarget,
+  type FloatingStylePanelTarget,
+} from './diagram/floatingStylePanelTarget'
 import { customOutlineToPath2D, customOutlineToSvgPath } from '@/utils/customOutlinePath'
 import { diagramShapeFactories } from '@/utils/diagramShapes'
 import { applyContentInsetFromStyle } from '@/features/diagram-style/utils/applyContentInsetFromStyle'
@@ -209,6 +215,8 @@ const props = withDefaults(
     commentUnresolvedCountsByInstance?: Record<string, number>
     /** Показывать бейджи комментариев на канвасе (тулбар «Настройки диаграммы») */
     commentsVisible?: boolean
+    /** Быстрая панель стиля у выбранной фигуры или связи. */
+    floatingStyleEnabled?: boolean
     /** Маркеры целостности. Не участвуют в выделении Papirus. */
     integrityMarkers?: {
       instanceId: string
@@ -255,6 +263,7 @@ const props = withDefaults(
     commentCountsByInstance: () => ({}),
     commentUnresolvedCountsByInstance: () => ({}),
     commentsVisible: true,
+    floatingStyleEnabled: true,
     integrityMarkers: () => [],
     integrityPopover: null,
     liveCanvasEpoch: 0,
@@ -327,6 +336,11 @@ const emit = defineEmits<{
   requestEditNote: [instanceId: string]
   requestDeleteLink: [modelLinkId: string, edgeInstanceId?: string]
   paletteVisibleChange: [visible: boolean]
+  floatingStyleChange: [style: DiagramStyle]
+  floatingRestoreStyle: []
+  floatingLabelChange: [modelEntityId: string, label: string]
+  floatingBindComponent: [componentId: string]
+  floatingExpand: []
   requestAutoLink: [
     sourceModelNodeId: string,
     targetModelNodeId: string,
@@ -402,6 +416,166 @@ const historyPersist = useDiagramHistoryPersist({
 })
 /** Счётчик для пересчёта экранных координат remote pointer при zoom/pan */
 const viewportRev = ref(0)
+
+const floatingStylePanel = ref<FloatingStylePanelTarget | null>(null)
+const floatingPanelRev = ref(0)
+let floatingPanelClickClient: { x: number; y: number } | null = null
+
+function closeFloatingStylePanel(): void {
+  floatingStylePanel.value = null
+}
+
+function updateFloatingStylePanel(
+  elementIds: string[],
+  clientPoint?: { x: number; y: number } | null
+): void {
+  if (props.readOnly || props.navigationOnlyMode || props.floatingStyleEnabled === false) {
+    closeFloatingStylePanel()
+    return
+  }
+  const target = resolveFloatingStylePanelTarget({
+    elementIds,
+    nodeInstances: props.activeDiagram?.parsedAttrs.instances.nodes ?? [],
+    edgeInstances: props.activeDiagram?.parsedAttrs.instances.edges ?? [],
+    isCompositeInstance: instance => resolveDiagramNodeShape(getEffectiveStyle(instance)) === 'composite',
+  })
+  if (!target) {
+    floatingStylePanel.value = null
+    return
+  }
+  const rect = containerRef.value?.getBoundingClientRect()
+  target.clickPoint =
+    clientPoint && rect
+      ? { x: clientPoint.x - rect.left, y: clientPoint.y - rect.top }
+      : null
+  floatingStylePanel.value = target
+}
+
+const floatingStyleData = computed(() => {
+  void floatingPanelRev.value
+  const target = floatingStylePanel.value
+  if (!target) return null
+  const diagram = props.activeDiagram
+
+  if (target.kind === 'edge') {
+    const edgeInst = diagram?.parsedAttrs.instances.edges.find(item => item.id === target.instanceId)
+    if (!edgeInst) return null
+    const modelLink = linkById.value.get(edgeInst.modelLinkId)
+    const linkTypeName = modelLink
+      ? (props.linkTypes?.find(lt => lt.id === modelLink.linkTypeId)?.name ?? '')
+      : ''
+    return {
+      kind: 'edge' as const,
+      displayName: linkTypeName,
+      modelEntityId: edgeInst.modelLinkId,
+      isNote: false,
+      style: getEffectiveEdgeStyle(edgeInst),
+      componentId: null,
+      componentOptions: [] as Array<{ id: string; name: string }>,
+      hasOverride: edgeInst.attrs?.isDiagramOnly !== true && Boolean(edgeInst.attrs?.diagramStyle),
+    }
+  }
+
+  const instance = diagram?.parsedAttrs.instances.nodes.find(item => item.id === target.instanceId)
+  if (!instance) return null
+  const style = getEffectiveStyle(instance)
+  const node = nodeById.value.get(instance.modelNodeId) ?? null
+  const notationId = activeNotationId.value
+  const componentId = resolveInstanceComponentId({
+    instance,
+    node,
+    notationId,
+    components: props.components,
+  })
+  const componentOptions = node
+    ? resolveCompatibleNotationComponents({ node, notationId, components: props.components }).map(
+        component => ({ id: component.id, name: component.name })
+      )
+    : []
+  return {
+    kind: 'node' as const,
+    displayName: getInstanceDisplayName(instance),
+    modelEntityId: instance.modelNodeId,
+    isNote: isNoteInstance(instance),
+    style,
+    componentId,
+    componentOptions,
+    hasOverride: !isNoteInstance(instance) && Boolean(instance.attrs?.diagramStyle),
+  }
+})
+
+const floatingContainerSize = computed(() => {
+  void viewportRev.value
+  const container = containerRef.value
+  return {
+    width: container?.clientWidth ?? 0,
+    height: container?.clientHeight ?? 0,
+  }
+})
+
+watch(
+  () => [
+    props.selectedModelNodeIds,
+    props.selectedInstanceIds,
+    props.selectedModelLinkId,
+    props.selectedEdgeInstanceId,
+    props.readOnly,
+    props.navigationOnlyMode,
+    props.floatingStyleEnabled,
+  ],
+  () => {
+    const target = floatingStylePanel.value
+    if (!target) return
+    if (props.readOnly || props.navigationOnlyMode || props.floatingStyleEnabled === false) {
+      closeFloatingStylePanel()
+      return
+    }
+    const matchesSingleSelection =
+      target.kind === 'node'
+        ? (props.selectedInstanceIds?.length === 1 &&
+            props.selectedInstanceIds[0] === target.instanceId) ||
+          ((props.selectedInstanceIds?.length ?? 0) === 0 &&
+            props.selectedModelNodeIds.length === 1 &&
+            props.selectedModelNodeIds[0] === target.modelEntityId)
+        : props.selectedEdgeInstanceId === target.instanceId ||
+          (!props.selectedEdgeInstanceId && props.selectedModelLinkId === target.modelEntityId)
+    if (!matchesSingleSelection) closeFloatingStylePanel()
+  },
+  { deep: true }
+)
+
+watch(floatingStyleData, data => {
+  if (floatingStylePanel.value && !data) closeFloatingStylePanel()
+})
+
+const floatingPanelAnchor = computed(() => {
+  void floatingPanelRev.value
+  void viewportRev.value
+  const target = floatingStylePanel.value
+  const r = renderer
+  const container = containerRef.value
+  if (!target || !r || !container) return null
+  const contRect = container.getBoundingClientRect()
+
+  if (target.kind === 'edge') {
+    const edge = r.getEdge(target.papElementId)
+    if (!edge) return null
+    const onLine = edge.getPointAt?.(0.5)?.point
+    const mid =
+      edge.path && edge.path.length
+        ? edge.path[Math.floor((edge.path.length - 1) / 2)]!
+        : null
+    const world = onLine ?? mid ?? edge.getLabelPosition()
+    if (!world) return null
+    const screen = r.worldToScreen(world.x, world.y)
+    return anchorAbove({ x: screen.x - contRect.left, y: screen.y - contRect.top }, 16)
+  }
+  const node = r.getNode(target.papElementId)
+  if (!node) return null
+  const bounds = node.getBounds()
+  const top = r.worldToScreen(bounds.x + bounds.width / 2, bounds.y)
+  return anchorAbove({ x: top.x - contRect.left, y: top.y - contRect.top }, 16)
+})
 
 const remotePointerScreen = computed((): { left: string; top: string } | null => {
   void viewportRev.value
@@ -2263,6 +2437,7 @@ function handleCanvasClickPrioritizeEdge(event: MouseEvent) {
   event.stopImmediatePropagation()
 
   selectionBridge.selectEdgeSuppressingEvent(hitEdge.id)
+  updateFloatingStylePanel([hitEdge.id], { x: event.clientX, y: event.clientY })
 
   emit('selectCanvasElementId', hitEdge.id)
   const edgeEntity = edgeIdToInstance.get(hitEdge.id)
@@ -2276,6 +2451,7 @@ function handleCanvasPointerDownForEdgeSync(event: MouseEvent) {
   canvasPointerDownForEdgeSync = true
   rendererSnapshotCommitted = false
   canvasPointerDownPoint = { x: event.clientX, y: event.clientY }
+  floatingPanelClickClient = { x: event.clientX, y: event.clientY }
 }
 
 function renderedEdgeForSnapshot(papEdgeId: string) {
@@ -3202,6 +3378,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
       selectEdgeInstanceId: id => emit('selectEdgeInstanceId', id),
       selectCanvasElementId: id => emit('selectCanvasElementId', id),
     })
+    updateFloatingStylePanel(elementIds, floatingPanelClickClient)
   })
 
   // Drag start → initialize group drag if enabled
@@ -3221,6 +3398,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
 
   // Drag move → keep followers and inner polyline bends aligned with the leader
   manager.drag.on('drag', () => {
+    if (floatingStylePanel.value) floatingPanelRev.value += 1
     syncGroupDragFromLeader()
     if (groupDragData) {
       rePinBoundaryGuests(groupDragData.leaderPapNodeId)
@@ -3266,6 +3444,7 @@ function bindInteractionEvents(manager: InteractionManager, currentRenderer: Dia
   })
 
   manager.resize.on('resize', (nodeId: string) => {
+    if (floatingStylePanel.value) floatingPanelRev.value += 1
     rePinBoundaryGuests(nodeId)
   })
 
@@ -4348,6 +4527,27 @@ defineExpose({
       :fields="edgeTemplatePopover.fields"
       @commit="commitEdgeTemplatePopover"
       @cancel="cancelEdgeTemplatePopover"
+    />
+
+    <NodeFloatingStylePanel
+      v-if="floatingStylePanel && floatingStyleData && floatingPanelAnchor"
+      :target-kind="floatingStyleData.kind"
+      :anchor="{ x: floatingPanelAnchor.x, y: floatingPanelAnchor.y }"
+      :anchor-bottom-y="floatingPanelAnchor.bottomY"
+      :container-size="floatingContainerSize"
+      :current-style="floatingStyleData.style"
+      :display-name="floatingStyleData.displayName"
+      :model-entity-id="floatingStyleData.modelEntityId"
+      :is-note="floatingStyleData.isNote"
+      :component-options="floatingStyleData.componentOptions"
+      :component-id="floatingStyleData.componentId"
+      :can-restore-style="floatingStyleData.hasOverride"
+      @style-change="emit('floatingStyleChange', $event)"
+      @restore-style="emit('floatingRestoreStyle')"
+      @label-change="(modelEntityId, label) => emit('floatingLabelChange', modelEntityId, label)"
+      @bind-component="componentId => emit('floatingBindComponent', componentId)"
+      @expand="emit('floatingExpand')"
+      @close="closeFloatingStylePanel"
     />
 
     <div

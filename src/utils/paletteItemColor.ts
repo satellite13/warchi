@@ -33,9 +33,8 @@ export function isBlankPaletteColor(value: string | undefined | null): boolean {
 
 /**
  * Representative palette colour for a notation component:
- * the explicit `paletteColor` override (e.g. the role header of a CSL system
- * card), or the diagram style fill when it is not blank (badges, hubs).
- * Legend rows stay neutral: their white fill resolves to the accent fallback.
+ * the explicit `paletteColor` override, or the diagram style fill when it is
+ * not blank. A white fill stays on the accent fallback.
  * Undefined — caller applies its own fallback (e.g. the accent colour).
  */
 export function resolvePaletteItemColor(

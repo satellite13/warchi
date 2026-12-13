@@ -40,6 +40,8 @@ export interface TypeParsedAttrs {
   documentFileId?: string
   /** Скрыть элементы этого типа в дереве модели для ролей ниже админа (attrs.hideInTree). */
   hideInTree?: boolean
+  /** Соседние узлы этого типа могут называться одинаково. */
+  allowDuplicateName?: boolean
   customProperties?: CustomProperty[]
   /** Только у типов диаграмм: имена обязательных свойств, уникальных в модели */
   uniqueBy?: string[]
@@ -62,6 +64,8 @@ export interface EntityParsedAttrs {
   paletteGroup?: number
   /** Иконка палитры; если задана, перекрывает иконку фигуры только в палитре */
   paletteMaterialIcon?: string
+  /** Цвет кнопки в палитре; если задан, перекрывает заливку фигуры */
+  paletteColor?: string
   /** UUID файла markdown-документации */
   documentFileId?: string
 }

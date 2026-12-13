@@ -1119,7 +1119,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                 @dblclick="isExpandable(row.node) && onToggleNode(row.node)"
               >
                 <LazyIconImg
-                  v-if="nodeTypeIconById.get(row.node.nodeTypeId)"
+                  v-if="!isDirectory(row.node) && nodeTypeIconById.get(row.node.nodeTypeId)"
                   :icon-id="nodeTypeIconById.get(row.node.nodeTypeId)!"
                   :alt="row.node.name"
                   img-class="tree-node__icon-svg"
@@ -1129,6 +1129,8 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                   v-else
                   :name="isDirectory(row.node) ? DEFAULT_ENTITY_ICONS.folder : DEFAULT_ENTITY_ICONS.node"
                   class="tree-node__icon-symbol"
+                  :class="{ 'tree-node__icon-symbol--folder': isDirectory(row.node) }"
+                  :tint="isDirectory(row.node)"
                 />
                 <input
                   v-if="renamingNodeId === row.node.id"
@@ -1323,7 +1325,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
               :title="t('models.openDiagramDoubleClick')"
               @dblclick="emit('openDiagram', row.diagram.id)"
             >
-              <UiIcon name="dashboard" />
+              <UiIcon name="dashboard" tint class="tree-node__icon-symbol tree-node__icon-symbol--diagram" />
               <AppTooltip :text="row.diagram.name" placement="bottom">
                 <span class="diagram-row__name">{{ row.diagram.name }}</span>
               </AppTooltip>
@@ -1345,7 +1347,7 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
               </span>
             </button>
             <div v-else class="diagram-row__select diagram-row__rename-wrap">
-              <UiIcon name="dashboard" />
+              <UiIcon name="dashboard" tint class="tree-node__icon-symbol tree-node__icon-symbol--diagram" />
               <input
                 v-model="renamingDiagramName"
                 class="diagram-row__rename-input"
@@ -1448,7 +1450,11 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                 @dblclick.stop="onSearchHitDblClick(row.hit)"
               >
                 <LazyIconImg
-                  v-if="searchHitTypeIconId(row.hit)"
+                  v-if="
+                    !isSearchHitDirectory(row.hit) &&
+                    row.hit.kind !== 'diagram' &&
+                    searchHitTypeIconId(row.hit)
+                  "
                   :icon-id="searchHitTypeIconId(row.hit)!"
                   :alt="row.hit.name || row.hit.id"
                   img-class="tree-node__icon-svg"
@@ -1457,6 +1463,11 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
                   v-else
                   :name="searchHitIconName(row.hit)"
                   class="tree-node__icon-symbol"
+                  :class="{
+                    'tree-node__icon-symbol--folder': isSearchHitDirectory(row.hit),
+                    'tree-node__icon-symbol--diagram': row.hit.kind === 'diagram',
+                  }"
+                  :tint="isSearchHitDirectory(row.hit) || row.hit.kind === 'diagram'"
                 />
                 <span class="tree-search-hit__label">
                   <span class="tree-node__name">{{ row.hit.name || row.hit.id }}</span>
@@ -1809,12 +1820,25 @@ defineExpose({ expandToNode, expandPath, focusNode, focusDiagram, highlightFlash
   object-fit: contain;
 }
 
+.tree-node__select :deep(.tree-node__icon-symbol--folder),
+.tree-node__row--active .tree-node__select :deep(.tree-node__icon-symbol--folder) {
+  color: #e6b325;
+}
+
+.tree-node__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row__rename-wrap :deep(.tree-node__icon-symbol--diagram),
+.tree-node__row--active .tree-node__select :deep(.tree-node__icon-symbol--diagram),
+.diagram-row--active .diagram-row__select :deep(.tree-node__icon-symbol--diagram) {
+  color: #3b82f6;
+}
+
 .tree-node__icon-symbol,
 .tree-node__icon-svg {
   margin-left: calc(var(--tree-depth, 0) * -4px);
 }
 
-.tree-node__row--active .tree-node__icon-symbol,
+.tree-node__row--active .tree-node__icon-symbol:not(.tree-node__icon-symbol--folder):not(.tree-node__icon-symbol--diagram),
 .tree-node__row--active .tree-node__icon-svg {
   color: var(--primary);
 }

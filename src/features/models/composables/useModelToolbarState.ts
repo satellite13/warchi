@@ -14,6 +14,7 @@ export type ModelToolbarState = {
   lockAnchorsEnabled: boolean
   attachToOutlineEnabled: boolean
   edgeEditPointsEnabled: boolean
+  floatingStyleEnabled: boolean
   commentsVisible: boolean
   canvasSettingsVisible: boolean
   paletteVisible: boolean
@@ -43,6 +44,7 @@ export function useModelToolbarState(
   const lockAnchorsEnabled = ref(true)
   const attachToOutlineEnabled = ref(true)
   const edgeEditPointsEnabled = ref(true)
+  const floatingStyleEnabled = ref(true)
   const commentsVisible = ref(true)
   const selectionSyncEnabled = ref(true)
   const canvasSettingsVisible = ref(true)
@@ -63,6 +65,7 @@ export function useModelToolbarState(
       lockAnchorsEnabled,
       attachToOutlineEnabled,
       edgeEditPointsEnabled,
+      floatingStyleEnabled,
       commentsVisible,
       canvasSettingsVisible,
       paletteVisible,
@@ -143,6 +146,13 @@ export function useModelToolbarState(
         disabled: !hasActiveDiagram.value,
       },
       {
+        icon: 'palette',
+        event: 'toggle-floating-style',
+        title: t('toolbar.floatingStyleHint'),
+        active: floatingStyleEnabled.value,
+        disabled: !hasActiveDiagram.value,
+      },
+      {
         icon: 'join_inner',
         event: 'toggle-auto-link-in-groups',
         title: t('models.autoLinkInGroups'),
@@ -184,6 +194,7 @@ export function useModelToolbarState(
     lockAnchorsEnabled,
     attachToOutlineEnabled,
     edgeEditPointsEnabled,
+    floatingStyleEnabled,
     commentsVisible,
     selectionSyncEnabled,
     canvasSettingsVisible,

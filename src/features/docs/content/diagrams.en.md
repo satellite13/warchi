@@ -144,6 +144,10 @@ Or hold `Shift` and drag from the element body — Shift is not needed when drag
 - **Pan canvas** — drag on empty space, middle mouse button, or `Space` + drag
 - **Fit to screen** — toolbar button, scales the canvas to fit all elements
 
+### Quick style panel
+
+Clicking a single shape or link opens a compact style panel next to the element: shape, component, color, and line type. The **Quick panel** toolbar button turns it on and off. Expand opens the full style tab on the right. Numbers and the label template stay in the right panel.
+
 ### Node and link labels (composite template)
 
 Text on a node shape or link can be driven by a **template** in the notation component or relation: `${name}` for the node or relation name, `#{…}` for **node type / link type** fields, `${…}` for **component / relation** fields (except the reserved `name`). Values are edited in the node or link **properties panel** in the [model editor](/docs/models). See [Models](/docs/models) and [Notations → Label templates](/docs/notations).

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import ResizablePanelLayout from '@/components/layout/ResizablePanelLayout.vue'
 
 withDefaults(
@@ -18,10 +19,19 @@ withDefaults(
     defaultRightWidth: 360,
   }
 )
+
+const layoutRef = ref<{ rightCollapsed: boolean } | null>(null)
+
+function setRightCollapsed(value: boolean): void {
+  if (layoutRef.value) layoutRef.value.rightCollapsed = value
+}
+
+defineExpose({ setRightCollapsed })
 </script>
 
 <template>
   <ResizablePanelLayout
+    ref="layoutRef"
     :storage-key="storageKey"
     :default-left-width="defaultLeftWidth"
     :default-right-width="defaultRightWidth"

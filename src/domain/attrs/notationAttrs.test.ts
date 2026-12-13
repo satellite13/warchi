@@ -2,6 +2,19 @@ import { describe, it, expect } from 'vitest'
 import { parseEntityAttrs, serializeEntityAttrs } from './notationAttrs'
 
 describe('notationAttrs composite schema', () => {
+  it('round-trips paletteColor separately from the figure fill', () => {
+    const parsed = parseEntityAttrs(
+      serializeEntityAttrs({
+        tags: [],
+        customProperties: [],
+        paletteColor: '#6DB33F',
+        diagramStyle: { fillColor: '#ffffff' },
+      })
+    )
+    expect(parsed.paletteColor).toBe('#6DB33F')
+    expect(parsed.diagramStyle?.fillColor).toBe('#ffffff')
+  })
+
   it('round-trips compositeContent and stylePropertyBindings', () => {
     const raw = serializeEntityAttrs({
       tags: [],

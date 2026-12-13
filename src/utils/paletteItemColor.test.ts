@@ -19,7 +19,7 @@ describe('isBlankPaletteColor', () => {
 })
 
 describe('resolvePaletteItemColor', () => {
-  it('prefers the explicit paletteColor over the white style fill (CSL system card)', () => {
+  it('prefers the explicit paletteColor over a white style fill', () => {
     expect(
       resolvePaletteItemColor({
         paletteColor: '#6DB33F',

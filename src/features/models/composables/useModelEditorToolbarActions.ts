@@ -18,6 +18,7 @@ export function useModelEditorToolbarActions(options: {
   alignEnabled: Ref<boolean>
   attachToOutlineEnabled: Ref<boolean>
   edgeEditPointsEnabled?: Ref<boolean>
+  floatingStyleEnabled?: Ref<boolean>
   autoLinkInGroups: Ref<boolean>
   canInspectDiagramJson: ComputedRef<boolean>
   checkPermission: (input: {
@@ -169,6 +170,12 @@ export function useModelEditorToolbarActions(options: {
       }
       case 'toggle-outline': {
         options.attachToOutlineEnabled.value = !options.attachToOutlineEnabled.value
+        break
+      }
+      case 'toggle-floating-style': {
+        if (options.floatingStyleEnabled) {
+          options.floatingStyleEnabled.value = !options.floatingStyleEnabled.value
+        }
         break
       }
       case 'toggle-edge-edit-points': {

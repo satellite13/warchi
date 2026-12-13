@@ -176,6 +176,16 @@ function handleHideInTreeUpdate(value: boolean) {
   markTypeDirty(selectedType.value)
 }
 
+function handleAllowDuplicateNameUpdate(value: boolean) {
+  if (!selectedType.value || !canEditSelectedType.value || selectedType.value.kind !== 'node') return
+  if (value) {
+    selectedType.value.parsedAttrs.allowDuplicateName = true
+  } else {
+    delete selectedType.value.parsedAttrs.allowDuplicateName
+  }
+  markTypeDirty(selectedType.value)
+}
+
 function handleIconUpdate(value: string) {  if (!selectedType.value || !canEditSelectedType.value || selectedType.value.kind !== 'node') return
   const normalized = value.trim()
   if (!normalized) {
@@ -358,6 +368,7 @@ function handleBatchShareDone() {
       @update-name="handleTypeNameUpdate"
       @update-default-directory-path="handleDefaultDirectoryPathUpdate"
       @update-hide-in-tree="handleHideInTreeUpdate"
+      @update-allow-duplicate-name="handleAllowDuplicateNameUpdate"
       @update-icon="handleIconUpdate"
       :on-mutate-property="handleMutateProperty"
       :notation-options="notationOptions"

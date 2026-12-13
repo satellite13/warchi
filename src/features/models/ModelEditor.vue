@@ -101,6 +101,7 @@ import ModelMainPanelLayout from './layout/ModelMainPanelLayout.vue'
 import ModelTreePalettePanel from './components/ModelTreePalettePanel.vue'
 import ModelDiagramCanvas from './components/ModelDiagramCanvas.vue'
 import { commitEdgeTemplatePropertyChanges } from './utils/edgeTemplatePropertiesCommit'
+import { expandStylePanel } from './utils/expandStylePanel'
 import ModelDiagramScopeStatus from './components/ModelDiagramScopeStatus.vue'
 import LayoutPreviewModal from './components/LayoutPreviewModal.vue'
 import LinkReuseModal from './components/LinkReuseModal.vue'
@@ -457,6 +458,7 @@ const { canShare: canShareModel } = useCanShare(model, {
   requiredGrant: () => hasGrant('model.shareAccess'),
 })
 const diagramCanvasRef = ref<InstanceType<typeof ModelDiagramCanvas> | null>(null)
+const workspaceLayoutRef = ref<{ setRightCollapsed: (value: boolean) => void } | null>(null)
 const treePanelRef = ref<InstanceType<typeof ModelTreePalettePanel> | null>(null)
 const showDiagramCopyWizard = ref(false)
 const sourceDiagramIdForCopy = ref('')
@@ -504,6 +506,7 @@ const {
   lockAnchorsEnabled,
   attachToOutlineEnabled,
   edgeEditPointsEnabled,
+  floatingStyleEnabled,
   commentsVisible,
   selectionSyncEnabled,
   paletteVisible,
@@ -1071,6 +1074,15 @@ const canEditSelectedElementStyle = computed(() => {
 const canShowStyleTab = computed(
   () => !!activeDiagram.value && !isDiagramReadOnly.value && canEditSelectedElementStyle.value
 )
+
+function handleFloatingStyleExpand(): void {
+  const next = expandStylePanel({
+    rightCollapsed: true,
+    composite: selectedElementIsComposite.value,
+  })
+  workspaceLayoutRef.value?.setRightCollapsed(next.rightCollapsed)
+  activeRightTab.value = next.tab
+}
 const selectedElementIsComposite = computed(
   () => selectedElementDiagramStyle.value?.nodeShape === 'composite'
 )
@@ -2818,6 +2830,7 @@ const { handleToolbarAction } = useModelEditorToolbarActions({
   rulersEnabled,
   attachToOutlineEnabled,
   edgeEditPointsEnabled,
+  floatingStyleEnabled,
   commentsVisible,
   autoLinkInGroups,
   lockAnchorsEnabled,
@@ -3312,7 +3325,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <ModelMainPanelLayout>
+      <ModelMainPanelLayout ref="workspaceLayoutRef">
         <template #left>
           <ModelTreePalettePanel
             ref="treePanelRef"
@@ -3400,6 +3413,7 @@ onBeforeUnmount(() => {
             :lock-anchors-enabled="lockAnchorsEnabled"
             :attach-to-outline-enabled="attachToOutlineEnabled"
             :edge-edit-points-enabled="edgeEditPointsEnabled"
+            :floating-style-enabled="floatingStyleEnabled"
             :remote-editor-pointer="remoteEditorPointer"
             :live-canvas-epoch="liveCanvasEpoch"
             :comments-visible="commentsSurfaceVisible"
@@ -3459,6 +3473,11 @@ onBeforeUnmount(() => {
             @canvas-context-change="handleCanvasContextChange"
             @live-collaboration-gesture="onLiveCollaborationGesture"
             @palette-visible-change="paletteVisible = $event"
+            @floating-style-change="handleDiagramElementStyleChange"
+            @floating-restore-style="restoreStyleFromNotation"
+            @floating-label-change="handleNodeLabelChange"
+            @floating-bind-component="handleBindNodeComponent"
+            @floating-expand="handleFloatingStyleExpand"
             @open-diagram="selectDiagram"
             @open-document="handleOpenDocumentFromBadge"
           />

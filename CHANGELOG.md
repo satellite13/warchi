@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- Clicking a shape or a link opens a quick style panel on the canvas. A toolbar button turns it on and off, and expand opens the full style tab on the right.
+- A node type has a Duplicate names flag: sibling nodes of that type may share a name.
+- Model tree folders are yellow and diagrams are blue.
+- A notation component can set a palette button color separately from the figure fill.
 - Share a model with a role, not only with a user. A role grant is not a public share.
 - Diagram types: required properties, allowed nodes and links, and unique values inside one model.
 - Administrators can pin up to three model groups to the top of the catalog.

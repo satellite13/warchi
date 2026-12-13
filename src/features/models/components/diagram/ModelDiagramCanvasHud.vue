@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { ComponentResponse } from '@/types/api'
 import { parseEntityAttrs } from '@/domain/attrs/notationAttrs'
 import { resolvePaletteIconName } from '@/utils/paletteIcon'
+import { resolvePaletteItemColor } from '@/utils/paletteItemColor'
 import { useLibraryIcons } from '@/composables/useLibraryIcons'
 import { filterPaletteComponentsByNodeTypes } from '../../utils/diagramTypeRestrictions'
 
@@ -63,7 +64,6 @@ const paletteItems = computed(() => {
     props.allowedNodeTypeIds
   ).map(component => {
       const parsedAttrs = parseEntityAttrs(component.attrs ?? null)
-      const fillColor = parsedAttrs.diagramStyle?.fillColor?.trim()
       const paletteGroup =
         typeof parsedAttrs.paletteGroup === 'number' && parsedAttrs.paletteGroup >= 0
           ? parsedAttrs.paletteGroup
@@ -71,7 +71,7 @@ const paletteItems = computed(() => {
       return {
         ...component,
         paletteIconName: resolvePaletteIconName(parsedAttrs, 'component'),
-        paletteFillColor: fillColor && fillColor.length > 0 ? fillColor : 'var(--accent)',
+        paletteFillColor: resolvePaletteItemColor(parsedAttrs) ?? 'var(--accent)',
         paletteGroup,
       }
     })

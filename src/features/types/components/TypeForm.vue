@@ -50,6 +50,7 @@ const emit = defineEmits<{
   updateName: [value: string]
   updateDefaultDirectoryPath: [value: string]
   updateHideInTree: [value: boolean]
+  updateAllowDuplicateName: [value: boolean]
   updateIcon: [value: string]
   share: []
   updateUniqueBy: [value: string[]]
@@ -214,6 +215,22 @@ watch(
               "
             >
             <span>{{ t("types.hideInTreeToggle") }}</span>
+          </label>
+        </div>
+        <div v-if="selectedType.kind === 'node'" class="form-row">
+          <label class="form-label" :title="t('types.allowDuplicateNameHint')">
+            {{ t("types.allowDuplicateName") }}
+          </label>
+          <label class="hide-in-tree-toggle" :title="t('types.allowDuplicateNameHint')">
+            <input
+              type="checkbox"
+              :checked="selectedType.parsedAttrs.allowDuplicateName === true"
+              :disabled="!canEdit"
+              @change="
+                emit('updateAllowDuplicateName', ($event.target as HTMLInputElement).checked)
+              "
+            >
+            <span>{{ t("types.allowDuplicateNameToggle") }}</span>
           </label>
         </div>
         <div v-if="selectedType.kind === 'diagram'" class="form-row">

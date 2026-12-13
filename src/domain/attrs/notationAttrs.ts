@@ -649,6 +649,8 @@ export type EntityAttrs = {
   paletteGroup?: number
   /** Иконка палитры; если задана, перекрывает иконку фигуры только в палитре */
   paletteMaterialIcon?: string
+  /** Цвет кнопки в палитре; если задан, перекрывает заливку фигуры */
+  paletteColor?: string
   /** UUID файла markdown-документации */
   documentFileId?: string
 }
@@ -707,6 +709,10 @@ export const parseEntityAttrs = (attrs: string | null): EntityAttrs => {
       const trimmed = record.paletteMaterialIcon.trim()
       if (trimmed.length > 0) result.paletteMaterialIcon = trimmed
     }
+    if (typeof record.paletteColor === 'string') {
+      const trimmed = record.paletteColor.trim()
+      if (trimmed.length > 0) result.paletteColor = trimmed
+    }
     if (typeof record.documentFileId === 'string' && record.documentFileId.trim().length > 0) {
       result.documentFileId = record.documentFileId.trim()
     }
@@ -740,6 +746,9 @@ export const serializeEntityAttrs = (attrs: EntityAttrs): string => {
     attrs.paletteMaterialIcon.trim().length > 0
   ) {
     result.paletteMaterialIcon = attrs.paletteMaterialIcon.trim()
+  }
+  if (typeof attrs.paletteColor === 'string' && attrs.paletteColor.trim().length > 0) {
+    result.paletteColor = attrs.paletteColor.trim()
   }
   if (typeof attrs.documentFileId === 'string' && attrs.documentFileId.trim().length > 0) {
     result.documentFileId = attrs.documentFileId.trim()

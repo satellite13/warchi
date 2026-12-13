@@ -234,6 +234,23 @@ const handlePaletteMaterialIconChange = (value: string) => {
   })
 }
 
+const handlePaletteColorChange = (value: string) => {
+  if (!props.selectedItem || 'linkTypeId' in props.selectedItem) return
+  props.onMutateItem?.(props.selectedItem.id, item => {
+    const trimmed = value?.trim()
+    if (trimmed) {
+      item.parsedAttrs.paletteColor = trimmed
+    } else {
+      delete item.parsedAttrs.paletteColor
+    }
+  })
+}
+
+const resolvePaletteColorDraft = (value: string | undefined): string => {
+  const trimmed = value?.trim()
+  return trimmed && /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : '#000000'
+}
+
 const expandedIds = reactive(new Set<string>())
 
 const toggleCollapse = (id: string) => {
@@ -458,6 +475,27 @@ onBeforeUnmount(() => {
             :empty-label="t('nodeStyle.none')"
             @update:model-value="handlePaletteMaterialIconChange"
           />
+        </div>
+        <div class="properties-panel__palette-color-row">
+          <label class="properties-panel__palette-color-label" for="palette-color-input">
+            {{ t('diagram.paletteColor') }}
+          </label>
+          <input
+            id="palette-color-input"
+            type="color"
+            class="properties-panel__palette-color-input"
+            :value="resolvePaletteColorDraft(selectedItem?.parsedAttrs.paletteColor)"
+            @input="handlePaletteColorChange(($event.target as HTMLInputElement).value)"
+          />
+          <button
+            v-if="selectedItem?.parsedAttrs.paletteColor"
+            type="button"
+            class="properties-panel__palette-color-reset"
+            :title="t('nodeStyle.none')"
+            @click="handlePaletteColorChange('')"
+          >
+            <UiIcon name="close" />
+          </button>
         </div>
         <span class="properties-panel__palette-group-hint">{{ t('diagram.paletteIconHint') }}</span>
       </CollapsibleSection>
@@ -744,6 +782,47 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   min-width: 140px;
+}
+
+.properties-panel__palette-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.properties-panel__palette-color-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.properties-panel__palette-color-input {
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.properties-panel__palette-color-reset {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.properties-panel__palette-color-reset .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .properties-panel__name-error {

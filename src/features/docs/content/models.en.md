@@ -97,7 +97,7 @@ next branch page; an error in one branch does not close the editor and can be
 retried. Opening a diagram loads only its instances and the required nodes and
 links.
 
-Use **search** above the tree: the list narrows to matches and their ancestor path, and non-matching ancestors are muted. Clearing search keeps the selected node in view. A long name is truncated in the row; the full name is in the tooltip.
+Use **search** above the tree: the list narrows to matches and their ancestor path, and non-matching ancestors are muted. Clearing search keeps the selected node in view. A long name is truncated in the row; the full name is in the tooltip. Folders in the tree are yellow, diagrams are blue.
 
 **Find in tree** expands the path to the element selected on the diagram and scrolls to that row. From the diagram the same action is **Show diagram in tree**.
 
@@ -203,7 +203,7 @@ The server runs two checks:
 - **Instances** — nodes of the same type whose names match after trim, case-insensitive. The Directory type is excluded.
 - **Links** — two or more directed edges with the same endpoints and type. `A→B` and `B→A` of the same type are not duplicates.
 
-Saving the model does not create a second node of the same type and name in one folder, and does not create a second identical directed link. Duplicates that already exist stay in the report and are merged by hand.
+Saving the model does not create a second node of the same type and name in one folder, and does not create a second identical directed link. A node type with **Duplicate names** turned on in Types, or a node with `system.allowDuplicateName`, is the exception. Duplicates that already exist stay in the report and are merged by hand.
 
 The server returns at most 200 groups of each kind; if there are more, the heading shows “200 of N”.
 Expand a member to see diagrams that contain it. A chip opens that diagram and focuses the entity; clicking a node name selects it in the tree without opening a canvas.

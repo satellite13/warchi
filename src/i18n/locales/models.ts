@@ -548,6 +548,41 @@ export const modelsMessages = {
       validationReportDiagrams: 'Целостность диаграмм',
       validationReportDiagramIssuesCount: '{count} проблем',
       validationDiagramOpen: 'Открыть диаграмму в новой вкладке',
+      validationIntegrity: {
+        errorCount: '{count} ошибка | {count} ошибки | {count} ошибок',
+        warningCount: '{count} предупреждение | {count} предупреждения | {count} предупреждений',
+        removeFromDiagram: 'Убрать с диаграммы',
+        realignEnds: 'Выровнять концы',
+        keepOneCopy: 'Оставить одну копию',
+        diagramNodeDanglingRef: {
+          title: 'На диаграмме осталась фигура удалённого узла',
+          hint: 'Убрать фигуру и линии, которые в неё упираются',
+        },
+        diagramLinkDanglingRef: {
+          title: 'Линия ссылается на удалённую связь',
+          hint: 'Убрать линию',
+        },
+        diagramEdgeMissingEndpointInstance: {
+          title: 'У линии нет фигуры на одном из концов',
+          hint: 'Убрать линию',
+        },
+        diagramLinkEndpointMismatch: {
+          title: 'Концы линии не совпадают с концами связи в модели',
+          hint: 'Выровнять, если на диаграмме есть оба узла связи',
+        },
+        duplicateDiagramInstanceId: {
+          title: 'Один и тот же экземпляр записан на диаграмме дважды',
+          hint: '',
+        },
+        diagramNodeInvalidModelRef: {
+          title: 'У фигуры некорректная ссылка на модель',
+          hint: '',
+        },
+        diagramLinkInvalidModelRef: {
+          title: 'У линии некорректная ссылка на модель',
+          hint: '',
+        },
+      },
       validationReportDiagramUsage: 'В диаграммах: {count}',
       validationReportUnused: 'Неиспользуемые элементы',
       validationReportUnusedNodes: 'Неиспользуемые узлы ({count})',
@@ -558,7 +593,7 @@ export const modelsMessages = {
       validationReportDeleteConfirm: 'Удалить выбранные элементы ({count})? Отменить будет нельзя.',
       validationReportDeleteError: 'Не удалось удалить элементы',
       validationReportUnusedDeleted: 'Элементы удалены',
-      validationReportCopies: '{count} копий',
+      validationReportCopies: '{count} копия | {count} копии | {count} копий',
       validationReportGroupHint:
         'Радиокнопка выбирает копию, которая останется. Кнопка на другой строке сливает эту копию с оставшейся.',
       validationReportKeepAria: 'Оставить эту копию',
@@ -1391,6 +1426,41 @@ export const modelsMessages = {
       validationReportDiagrams: 'Diagram integrity',
       validationReportDiagramIssuesCount: '{count} issues',
       validationDiagramOpen: 'Open diagram in a new tab',
+      validationIntegrity: {
+        errorCount: '{count} error | {count} errors',
+        warningCount: '{count} warning | {count} warnings',
+        removeFromDiagram: 'Remove from diagram',
+        realignEnds: 'Realign ends',
+        keepOneCopy: 'Keep one copy',
+        diagramNodeDanglingRef: {
+          title: 'A shape of a deleted node is still on the diagram',
+          hint: 'Remove the shape and the lines that touch it',
+        },
+        diagramLinkDanglingRef: {
+          title: 'A line points at a deleted link',
+          hint: 'Remove the line',
+        },
+        diagramEdgeMissingEndpointInstance: {
+          title: 'A line is missing a shape at one end',
+          hint: 'Remove the line',
+        },
+        diagramLinkEndpointMismatch: {
+          title: 'Line ends do not match the model link ends',
+          hint: 'Realign when both link nodes are on the diagram',
+        },
+        duplicateDiagramInstanceId: {
+          title: 'The same instance is recorded twice on the diagram',
+          hint: '',
+        },
+        diagramNodeInvalidModelRef: {
+          title: 'A shape has an invalid model reference',
+          hint: '',
+        },
+        diagramLinkInvalidModelRef: {
+          title: 'A line has an invalid model reference',
+          hint: '',
+        },
+      },
       validationReportDiagramUsage: 'Used in {count} diagrams',
       validationReportUnused: 'Unused elements',
       validationReportUnusedNodes: 'Unused nodes ({count})',
@@ -1401,7 +1471,7 @@ export const modelsMessages = {
       validationReportDeleteConfirm: 'Delete selected elements ({count})? This cannot be undone.',
       validationReportDeleteError: 'Failed to delete elements',
       validationReportUnusedDeleted: 'Elements deleted',
-      validationReportCopies: '{count} copies',
+      validationReportCopies: '{count} copy | {count} copies',
       validationReportGroupHint:
         'The radio button chooses the copy that will remain. A button on another row merges that copy into the remaining one.',
       validationReportKeepAria: 'Keep this copy',

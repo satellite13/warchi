@@ -10,6 +10,16 @@ export type ModelDraftChange = {
   id: string
   name: string
   status: ModelDraftChangeStatus
+  variant?: number
+  savedAt?: number
+  dependsOnChoice?: boolean
+  instanceCount?: number
+  conflict?: boolean
+  modelConflict?: boolean
+  checking?: boolean
+  staleBase?: boolean
+  locked?: boolean
+  source?: 'local' | 'remote' | 'legacy'
 }
 
 export type DraftModelMeta = {
@@ -69,9 +79,10 @@ export function listModelDraftChanges(
 ): ModelDraftChange[] {
   const changes: ModelDraftChange[] = []
   if (
-    snapshot.model.name !== serverModel.name ||
-    snapshot.model.version !== serverModel.version ||
-    snapshot.model.ownerId !== serverModel.ownerId
+    snapshot.modelDirty !== false &&
+    (snapshot.model.name !== serverModel.name ||
+      snapshot.model.version !== serverModel.version ||
+      snapshot.model.ownerId !== serverModel.ownerId)
   ) {
     changes.push({
       kind: 'model',
@@ -117,6 +128,70 @@ export function listModelDraftChanges(
       KIND_ORDER[left.kind] - KIND_ORDER[right.kind] || left.name.localeCompare(right.name, 'ru')
   )
   return changes
+}
+
+/** Identical dependencies are offered once, but may be referenced from either variant. */
+export function withSharedDependencies(
+  snapshot: ModelEditorDraftSnapshot,
+  copies: ModelEditorDraftSnapshot[]
+): ModelEditorDraftSnapshot {
+  const join = <T extends FlaggedEntity>(selected: T[], others: T[]) => {
+    const shared = new Map<string, T | null>()
+    for (const row of others) if (row._isNew) shared.set(row.id, shared.has(row.id) ? null : row)
+    for (const row of selected) shared.delete(row.id)
+    return [...selected, ...[...shared.values()].filter((row): row is T => row !== null)]
+  }
+  return {
+    ...snapshot,
+    nodes: join(
+      snapshot.nodes,
+      copies.flatMap(c => c.nodes)
+    ),
+    links: join(
+      snapshot.links,
+      copies.flatMap(c => c.links)
+    ),
+  }
+}
+
+/** Restore required parents and endpoints before the link or diagram that references them. */
+export function draftDependencies(
+  snapshot: ModelEditorDraftSnapshot,
+  change: ModelDraftChange
+): ModelDraftChange[] {
+  const result: ModelDraftChange[] = []
+  const seen = new Set<string>()
+  const nodes = new Map(snapshot.nodes.map(row => [row.id, row]))
+  const links = new Map(snapshot.links.map(row => [row.id, row]))
+  const visit = (c: ModelDraftChange) => {
+    const key = modelDraftChangeKey(c)
+    if (seen.has(key)) return
+    seen.add(key)
+    const node = (id?: string | null) => {
+      const n = id && nodes.get(id)
+      if (n && n._isNew && !n._isDeleted)
+        visit({ kind: 'node', id: n.id, status: 'new', name: n.name })
+    }
+    if (c.kind === 'diagram') {
+      const d = snapshot.diagrams.find(d => d.id === c.id)
+      node(d?.nodeId)
+      for (const n of d?.parsedAttrs.instances.nodes ?? []) node(n.modelNodeId)
+      for (const e of d?.parsedAttrs.instances.edges ?? []) {
+        const link = links.get(e.modelLinkId)
+        if (link?._isNew && !link._isDeleted)
+          visit({ kind: 'link', id: link.id, name: link.id, status: 'new' })
+      }
+    } else if (c.kind === 'node') {
+      node(nodes.get(c.id)?.parentNodeId)
+    } else if (c.kind === 'link') {
+      const link = links.get(c.id)
+      node(link?.sourceId)
+      node(link?.targetId)
+    }
+    result.push(c)
+  }
+  visit(change)
+  return result
 }
 
 function replaceById<T extends { id: string }>(items: T[], next: T): T[] {

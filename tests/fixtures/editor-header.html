@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <div id="app"></div>
+  <script type="module">
+    import { createApp, h, ref } from 'vue'
+    import '@fontsource/inter/400.css'
+    import '@fontsource/inter/500.css'
+    import '@fontsource/inter/600.css'
+    import '/src/style.css'
+    import '/src/assets/buttons.css'
+    import '/src/assets/forms.css'
+    import '/src/assets/chips.css'
+    import '/src/assets/typography.css'
+    import ModelHeader from '/src/features/models/components/ModelEditorHeader.vue'
+    import NotationHeader from '/src/features/notations/layout/NotationEditorHeader.vue'
+    import MainLayout from '/src/layouts/MainLayout.vue'
+    import ModelPanels from '/src/features/models/layout/ModelMainPanelLayout.vue'
+    import NotationPanels from '/src/features/notations/layout/NotationMainPanelLayout.vue'
+    import AppTooltip from '/src/components/ui/AppTooltip.vue'
+    import UiIcon from '/src/components/ui/UiIcon.vue'
+    import i18n from '/src/i18n/index.ts'
+    import { routerKey } from 'vue-router'
+
+    const mode = location.search.slice(1)
+    const notation = mode === 'notation'
+    const viewer = mode === 'viewer' || mode === 'locked'
+    const props = {
+      notationName: 'Корпоративная нотация архитектуры предприятия',
+      notationVersion: '3.2.0',
+      canShare: true,
+      canUndo: true,
+      canRedo: true,
+      isAdmin: !viewer,
+      hasUnsavedChanges: !viewer,
+      canvasMode: mode === 'canvas',
+      onAction: action => (document.body.dataset.action = action),
+    }
+    if (!notation)
+      Object.assign(props, {
+        modelName: 'Архитектура предприятия и информационных систем',
+        modelVersion: '1.0.0',
+        hasActiveDiagram: true,
+        diagramName: 'Контекст',
+        diagramVersion: '2.1.0',
+        diagramVersions: [
+          { id: 'a', version: '2.1.0' },
+          { id: 'b', version: '1.0.0' },
+        ],
+        selectedDiagramId: 'a',
+        diagramTypeBadge: 'Контекстная диаграмма',
+        notationId: 'n',
+        canOpenNotation: true,
+        newerNotationVersion: '3.3.0',
+        notationOwnerInfo: 'Иван Иванов',
+        isDiagramReadOnly: viewer,
+        canEditModel: !viewer,
+        draftStatus: viewer ? '' : mode === 'local-draft' ? 'local' : 'synced',
+        canvasToggleButtons: [{ icon: 'grid_on', event: 'toggle-grid', title: 'Сетка' }],
+        diagramSpectators:
+          mode === 'spectators'
+            ? ['Анна', 'Иван', 'Елена'].map(displayName => ({ userId: displayName, displayName }))
+            : [],
+        onSelectDiagramVersion: id => (document.body.dataset.version = id),
+      })
+    if (mode === 'locked')
+      Object.assign(props, {
+        diagramLockBlockedByOther: true,
+        diagramLockHolderDisplay: 'Иван Иванов',
+        diagramLockServerNewer: true,
+        liveStatus: 'Переподключение',
+        liveState: 'reconnecting',
+      })
+    if (mode === 'watching')
+      Object.assign(props, {
+        isDiagramReadOnly: true,
+        canEditModel: false,
+        diagramLockHolderDisplay: 'Иван Иванов',
+        liveStatus: 'Черновик · редактирует Иван Иванов',
+        liveState: 'watching',
+      })
+    const canvas = ref(null)
+    const app = createApp({
+      render: () =>
+        h(MainLayout, null, {
+          header: () =>
+            h(notation ? NotationHeader : ModelHeader, { ...props, canvasElement: canvas.value }),
+          default: () =>
+            h(notation ? NotationPanels : ModelPanels, null, {
+              default: () => h('div', { ref: canvas, id: 'canvas', style: 'height: 100%' }),
+            }),
+        }),
+    })
+    app.component('AppTooltip', AppTooltip).component('UiIcon', UiIcon)
+    app
+      .provide(routerKey, { push() {} })
+      .use(i18n)
+      .mount('#app')
+  </script>
+</html>

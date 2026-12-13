@@ -4,7 +4,10 @@ import {
   diffDiagramInstances,
   isEmptyLivePatch,
   utf8ByteLength,
+  liveFrames,
+  type LiveScene,
 } from './diagramLivePayload'
+import { applyLiveFrame } from './applyDiagramLiveMessage'
 import type { DiagramEdgeInstance, DiagramNodeInstance } from '../modelAttrs'
 
 const node = (id: string, x: number): DiagramNodeInstance => ({
@@ -21,6 +24,27 @@ const edge = (id: string): DiagramEdgeInstance => ({
 })
 
 describe('diffDiagramInstances', () => {
+  it('publishes empty snapshots, but skips empty deltas', () => {
+    const scene: LiveScene = { nodes: [], edges: [], modelNodes: [], modelLinks: [] }
+    expect(applyLiveFrame(null, liveFrames(null, scene, 0)[0]!)).toEqual(scene)
+    expect(liveFrames(scene, scene, 1)).toEqual([])
+  })
+
+  it('limits chunks for large diagrams and mass deletion without emitting partial scenes', () => {
+    const scene: LiveScene = {
+      nodes: Array.from({ length: 5000 }, (_, i) => node(`блок-${i}`, i)),
+      edges: [],
+      modelNodes: [],
+      modelLinks: [],
+    }
+    const frames = liveFrames(null, scene, 0, 16384)
+    expect(frames.length).toBeGreaterThan(1)
+    expect(frames.flatMap(f => f.upsertNodes)).toEqual(scene.nodes)
+    expect(frames.every(f => utf8ByteLength(JSON.stringify(f)) <= 16384)).toBe(true)
+    expect(applyLiveFrame(null, frames[0]!)).toBeNull()
+    expect(liveFrames(scene, { ...scene, nodes: [] }, 1, 16384).length).toBeGreaterThan(1)
+    expect(() => liveFrames(null, scene, 0, 64)).toThrow(RangeError)
+  })
   it('returns empty patch when snapshots match', () => {
     const snap = { nodes: [node('n1', 1)], edges: [edge('e1')] }
     const patch = diffDiagramInstances(snap, structuredClone(snap))

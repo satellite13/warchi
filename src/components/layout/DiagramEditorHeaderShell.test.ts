@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mockElementWidth } from '@/test/mockElementWidth'
 import DiagramEditorHeaderShell from './DiagramEditorHeaderShell.vue'
 
 function mountShell(props: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
@@ -28,6 +29,8 @@ function mountShell(props: Record<string, unknown> = {}, slots: Record<string, s
 }
 
 describe('DiagramEditorHeaderShell', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   it('renders back, logo, title, version and toolbar', async () => {
     const wrapper = mountShell({ version: '1.2.0' })
     expect(wrapper.find('.deh__version').text()).toBe('1.2.0')
@@ -53,5 +56,29 @@ describe('DiagramEditorHeaderShell', () => {
     expect(wrapper.find('.toolbar-slot').exists()).toBe(false)
     expect(wrapper.find('.info-slot').text()).toBe('info')
     expect(wrapper.find('.deh__center').exists()).toBe(true)
+  })
+
+  it('switches to compact density below the width threshold', async () => {
+    const resize = mockElementWidth()
+    const wrapper = mountShell()
+    resize(wrapper.element, 900)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.attributes('data-density')).toBe('compact')
+    resize(wrapper.element, 1400)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.attributes('data-density')).toBe('comfortable')
+  })
+
+  it('observes the new root after switching to canvas and back', async () => {
+    const resize = mockElementWidth()
+    const wrapper = mountShell()
+    await wrapper.setProps({ canvasMode: true })
+    resize(wrapper.element, 480)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.attributes('data-density')).toBe('compact')
+    await wrapper.setProps({ canvasMode: false })
+    resize(wrapper.element, 1600)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.attributes('data-density')).toBe('comfortable')
   })
 })

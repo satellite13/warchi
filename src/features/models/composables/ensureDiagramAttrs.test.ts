@@ -16,6 +16,30 @@ describe('ensureDiagramAttrsLoaded', () => {
     vi.clearAllMocks()
   })
 
+  it('refreshes saved attrs after spectating without clobbering the next holder', async () => {
+    const state = createEmptyModelEditorState()
+    state.modelId = 'm'
+    const data = {
+      id: 'd',
+      name: 'D',
+      modelId: 'm',
+      notationId: 'n',
+      ownerId: 'u',
+      nodeId: null,
+      version: '1',
+      attrs: '{}',
+    }
+    state.diagrams = [toEditorDiagram(data, { attrsPending: false })]
+    vi.mocked(apiFetch).mockResolvedValue({ success: true, data: { ...data, name: 'Saved' } })
+    await ensureDiagramAttrsLoaded(state, 'd', { refreshSaved: true })
+    expect(state.diagrams[0]?.name).toBe('Saved')
+    const pending = ensureDiagramAttrsLoaded(state, 'd', { refreshSaved: true })
+    state.diagrams[0]!._isDirty = true
+    state.diagrams[0]!.name = 'Next holder'
+    await pending
+    expect(state.diagrams[0]?.name).toBe('Next holder')
+  })
+
   it('passes AbortSignal and preserves API status/code on hydration failure', async () => {
     const state = createEmptyModelEditorState()
     state.modelId = 'model-1'

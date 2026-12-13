@@ -25,6 +25,7 @@ export function useModelEditorSync(options: {
   isSelectedDiagramPersistedOnServer: Ref<boolean>
   /** Несохранённые правки открытой диаграммы: lock не отпускается в фоне */
   hasUnsavedDiagramChanges: Ref<boolean>
+  diagramScopeReady?: Ref<boolean>
   currentUserId: Ref<string | null | undefined>
   getDiagramRenderer: () => DiagramRenderer | null
   ensureNotationRelationsAndRules: (notationId: string) => Promise<void>
@@ -59,8 +60,22 @@ export function useModelEditorSync(options: {
   )
 
   const diagramLocksForTree = computed(() => diagramEditLock.locksList.value)
-  const diagramLockBlockedByOther = computed(() => diagramEditLock.isBlockedByOther.value)
-  const diagramLockHolderName = computed(() => diagramEditLock.lockHolderDisplay.value ?? '—')
+  const listedLock = computed(() =>
+    diagramLocksForTree.value.find(
+      l => l.isLocked && l.diagramId === options.selectedDiagramId.value
+    )
+  )
+  const diagramLockBlockedByOther = computed(
+    () =>
+      options.isActiveDiagramLatest.value &&
+      options.isSelectedDiagramPersistedOnServer.value &&
+      !options.isDiagramReadOnlyBaseline.value &&
+      (diagramEditLock.isBlockedByOther.value ||
+        (!options.canEditModel.value && !!listedLock.value))
+  )
+  const diagramLockHolderName = computed(
+    () => diagramEditLock.lockHolderDisplay.value ?? listedLock.value?.lockedByDisplay ?? '—'
+  )
   const diagramLockServerNewerWhileBlocked = computed(
     () => diagramEditLock.serverNewerWhileBlocked.value
   )
@@ -87,7 +102,10 @@ export function useModelEditorSync(options: {
     () =>
       !options.canInspectDiagramJson.value ||
       options.isDiagramReadOnlyBaseline.value ||
-      diagramEditLock.isBlockedByOther.value
+      diagramLockBlockedByOther.value ||
+      (options.isSelectedDiagramPersistedOnServer.value &&
+        options.isActiveDiagramLatest.value &&
+        !isDiagramLockHolder.value)
   )
 
   const collab = useDiagramRealtimeCollab({
@@ -97,6 +115,21 @@ export function useModelEditorSync(options: {
     getDiagramRenderer: options.getDiagramRenderer,
     isLockHolder: isDiagramLockHolder,
     isSpectator: diagramLockBlockedByOther,
+    ready: options.diagramScopeReady,
+    hasChanges: options.hasUnsavedDiagramChanges,
+    lockEpoch: computed(() =>
+      isDiagramLockHolder.value
+        ? (diagramEditLock.heldEpoch?.value ?? null)
+        : (listedLock.value?.lockEpoch ?? null)
+    ),
+    serverLease: listedLock,
+    serverRevision: computed(() => {
+      const lease = listedLock.value
+      if (isDiagramLockHolder.value && lease?.lockEpoch !== diagramEditLock.heldEpoch?.value) {
+        return undefined
+      }
+      return lease?.liveRevision
+    }),
     preserveLocalCanvasAfterLockLoss: diagramEditLock.preserveLocalCanvasAfterLockLoss,
     onDiagramCommentEvent: options.onDiagramCommentEvent,
   })
@@ -118,10 +151,11 @@ export function useModelEditorSync(options: {
     currentUserId: options.currentUserId,
     preserveOpenDiagramCanvasInstances: computed(
       () =>
-        !diagramEditLock.isBlockedByOther.value ||
-        diagramEditLock.preserveLocalCanvasAfterLockLoss.value
+        !diagramLockBlockedByOther.value || diagramEditLock.preserveLocalCanvasAfterLockLoss.value
     ),
     onModelTopicBroadcast: collab.handleModelTopicBroadcast,
+    onTopicConnection: collab.onConnection,
+    receiveOwnModelChanges: diagramLockBlockedByOther,
     onModelUnavailable: options.onModelUnavailable,
     granularSync: options.granularSync,
     boundedSync: options.boundedSync,
@@ -141,6 +175,8 @@ export function useModelEditorSync(options: {
     isDiagramReadOnly,
     remoteEditorPointer: collab.remoteEditorPointer,
     diagramSpectators: collab.diagramSpectators,
+    liveScene: collab.liveScene,
+    liveStatus: collab.liveStatus,
     liveCanvasEpoch: collab.liveCanvasEpoch,
     onLiveCollaborationGesture: collab.onLiveCollaborationGesture,
     scheduleDebouncedLivePush: collab.scheduleDebouncedLivePush,

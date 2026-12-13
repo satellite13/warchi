@@ -371,6 +371,19 @@ export async function refreshBatchSavedEntityTimestamps(
   await Promise.all(tasks)
 }
 
+// Compare the exact wire values before temporary IDs are remapped. Object identity
+// and dirty flags alone cannot distinguish two consecutive edits of the same row.
+function submittedVersions(batch: BatchSaveRequest) {
+  const versions = new Map<string, string>()
+  for (const group of ['nodes', 'links', 'diagrams'] as const) {
+    for (const row of batch[group].create)
+      versions.set(`${group}:${row.tempId}`, JSON.stringify(row))
+    for (const row of batch[group].update) versions.set(`${group}:${row.id}`, JSON.stringify(row))
+    for (const id of batch[group].delete) versions.set(`${group}:${id}`, 'delete')
+  }
+  return versions
+}
+
 export function applyBatchRemapping(
   response: BatchSaveResponse,
   nodes: EditorNode[],
@@ -379,6 +392,9 @@ export function applyBatchRemapping(
   request?: BatchSaveRequest
 ): void {
   const { nodeIdMap, linkIdMap, diagramIdMap } = response
+  const sent = request && submittedVersions(request)
+  const current = request && submittedVersions(buildBatchSaveRequest(nodes, links, diagrams))
+  const changed = (key: string) => sent?.get(key) !== current?.get(key)
 
   // Build sets of IDs that were actually included in the batch request,
   // so we only clear dirty/new flags for those entities (not ones edited concurrently).
@@ -424,7 +440,7 @@ export function applyBatchRemapping(
       node.parentNodeId = nodeIdMap[node.parentNodeId]!
     }
     if (isInBatch(batchNodeIds, node.id, previousId)) {
-      node._isDirty = false
+      node._isDirty = changed(`nodes:${previousId}`)
     }
   }
 
@@ -443,7 +459,7 @@ export function applyBatchRemapping(
       }
     }
     if (isInBatch(batchLinkIds, link.id, previousId)) {
-      link._isDirty = false
+      link._isDirty = changed(`links:${previousId}`)
     }
   }
 
@@ -462,7 +478,7 @@ export function applyBatchRemapping(
       diagram._isNew = false
     }
     if (isInBatch(batchDiagramIds, diagram.id, previousId)) {
-      diagram._isDirty = false
+      diagram._isDirty = changed(`diagrams:${previousId}`)
     }
   }
 }

@@ -1,6 +1,19 @@
 import { computed, markRaw, onScopeDispose, reactive, ref, type ComputedRef, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { apiPost } from '@/composables/useApi'
+import { apiGet, apiPost } from '@/composables/useApi'
+import { canEditByAccessPermission } from '@/utils/accessPermission'
+import { createId } from '@/utils/createId'
+import { ownsEditorLease } from '@/api/editorSession'
+import {
+  createPersonalDraft,
+  draftRows,
+  remapDraftReferences,
+  type DraftStatus,
+} from './personalDraft'
+import { clonePlainDeep } from '@/utils/clonePlainDeep'
+import { paginatedContent } from '@/utils/paginatedResponse'
+import type { PaginatedResponse } from '@/types/entities'
+import type { DiagramLockStatusResponse } from '@/types/api'
 import i18n from '@/i18n'
 import { useSaveState } from '@/composables/useSaveState'
 import type { ModelData } from '@/types/entities'
@@ -31,9 +44,9 @@ import {
   type ModelEditorDraftSnapshot,
 } from './useModelEditorDraft'
 import {
-  discardDraftChange as discardDraftChangeInSnapshot,
+  draftDependencies,
+  withSharedDependencies,
   listModelDraftChanges,
-  mergeUnresolvedDraft,
   modelDraftChangeKey,
   restoreDraftChange as restoreDraftChangeInEditor,
   type DraftEditorSlice,
@@ -60,6 +73,8 @@ export type ScopedReloadBinding = {
 }
 
 type ModelEditorReturn = {
+  draftStatus: ComputedRef<DraftStatus>
+  editRevision: Ref<number>
   model: Ref<ModelData | null>
   state: Ref<ModelEditorState>
   isLoading: Ref<boolean>
@@ -91,8 +106,16 @@ type ModelEditorReturn = {
   saveChanges: () => Promise<boolean>
   /** После batch-save подменяет открытые id на серверные, чтобы диаграмма не закрылась. */
   bindOpenSelectionRemap: (
-    read: () => { diagramId: string | null; nodeId: string | null; modelNodeIds: readonly string[] },
-    write: (next: { diagramId: string | null; nodeId: string | null; modelNodeIds: string[] }) => void
+    read: () => {
+      diagramId: string | null
+      nodeId: string | null
+      modelNodeIds: readonly string[]
+    },
+    write: (next: {
+      diagramId: string | null
+      nodeId: string | null
+      modelNodeIds: string[]
+    }) => void
   ) => void
   /** Show saving toast before heavy pre-save work (flush/validate). */
   startSave: () => void
@@ -140,7 +163,7 @@ type ModelEditorReturn = {
   partialStore: ReturnType<typeof useModelPartialStore>
 }
 
-export const useModelEditor = (): ModelEditorReturn => {
+export const useModelEditor = (userId: () => string | null = () => null): ModelEditorReturn => {
   const route = useRoute()
   const router = useRouter()
 
@@ -162,6 +185,20 @@ export const useModelEditor = (): ModelEditorReturn => {
   const modelCatalog = ref<ModelData[]>([])
   /** Локальный черновик открытой модели (localStorage), который предлагается восстановить. */
   const pendingModelDraft = ref<ModelEditorDraftSnapshot | null>(null)
+  const variants = ref<ModelEditorDraftSnapshot[]>([])
+  const conflicts = ref(new Set<string>())
+  const checkingVersions = ref(new Set<string>())
+  const lockedDraftIds = ref(new Set<string>())
+  const personal = ref<ReturnType<typeof createPersonalDraft> | null>(null)
+  const pendingLocalWrite = ref(false)
+  const draftStatus = computed(() => {
+    const status = personal.value?.status ?? ''
+    return pendingLocalWrite.value && (status === 'local' || status === 'synced') ? '' : status
+  })
+  const editRevision = ref(0)
+  let draftSince = 0
+  let draftOwner: string | null = null
+  let draftInterval: ReturnType<typeof setInterval> | null = null
   /** Метаданные модели с сервера на момент показа диалога. Не меняются при частичном восстановлении. */
   const draftBaselineModel = ref<Pick<
     DraftEditorSlice['model'],
@@ -212,12 +249,18 @@ export const useModelEditor = (): ModelEditorReturn => {
 
   const scheduleDraftSave = (): void => {
     if (!model.value) return
+    pendingLocalWrite.value = true
+    editRevision.value++
+    if (!draftSince) draftSince = Date.now()
     dropDraftUntilNextEdit = false
     if (draftSaveTimer !== null) clearTimeout(draftSaveTimer)
-    draftSaveTimer = setTimeout(() => {
-      draftSaveTimer = null
-      persistModelDraft()
-    }, DRAFT_DEBOUNCE_MS)
+    draftSaveTimer = setTimeout(
+      () => {
+        draftSaveTimer = null
+        persistModelDraft()
+      },
+      Math.min(DRAFT_DEBOUNCE_MS, Math.max(0, draftSince + 1000 - Date.now()))
+    )
   }
 
   const persistModelDraft = (): void => {
@@ -225,25 +268,12 @@ export const useModelEditor = (): ModelEditorReturn => {
       clearTimeout(draftSaveTimer)
       draftSaveTimer = null
     }
-    if (dropDraftUntilNextEdit) return
+    draftSince = 0
+    pendingLocalWrite.value = false
+    if (dropDraftUntilNextEdit || draftOwner !== userId()) return
     const current = model.value
     if (!current) return
-    const base = createModelEditorDraftSnapshot(state.value, current)
-    const pending = pendingModelDraft.value
-    const baseline = draftBaselineModel.value
-    if (pending && baseline) {
-      const decided = new Set(decidedDraftKeys.value)
-      const unresolved = listModelDraftChanges(pending, baseline).filter(
-        change => !decided.has(modelDraftChangeKey(change))
-      )
-      if (unresolved.length > 0) {
-        const merged = mergeUnresolvedDraft(base, pending, unresolved, modelDirty.value)
-        saveModelEditorDraft(current.id, merged)
-        pendingModelDraft.value = merged
-        return
-      }
-    }
-    saveModelEditorDraft(current.id, base)
+    personal.value?.write(createModelEditorDraftSnapshot(state.value, current, modelDirty.value))
   }
 
   const draftEditorSlice = (): DraftEditorSlice | null => {
@@ -267,12 +297,50 @@ export const useModelEditor = (): ModelEditorReturn => {
     const baseline = draftBaselineModel.value
     if (!snapshot || !baseline) return []
     const decided = new Set(decidedDraftKeys.value)
-    return listModelDraftChanges(snapshot, baseline).filter(
-      change => !decided.has(modelDraftChangeKey(change))
+    const items = variants.value.flatMap((copy, variant) =>
+      listModelDraftChanges(copy, baseline)
+        .filter(c => !decided.has(modelDraftChangeKey(c)))
+        .map(c => ({
+          ...c,
+          variant,
+          source: copy.source,
+          savedAt: copy.savedAt,
+          staleBase: copy.staleBase,
+          modelConflict: conflicts.value.has(`${variant}:${modelDraftChangeKey(c)}`),
+          checking: checkingVersions.value.has(modelDraftChangeKey(c)),
+        }))
     )
+    const counts = new Map<string, number>()
+    for (const item of items) {
+      const k = modelDraftChangeKey(item)
+      counts.set(k, (counts.get(k) ?? 0) + 1)
+    }
+    const needsChoice = (id: string) => (counts.get(id) ?? 0) > 1
+    const ambiguous = [...counts.values()].some(n => n > 1)
+    const joined = ambiguous
+      ? variants.value.map(copy => withSharedDependencies(copy, variants.value))
+      : []
+    return items.map(c => ({
+      ...c,
+      instanceCount:
+        c.kind === 'diagram'
+          ? variants.value[c.variant]?.diagrams.find(row => row.id === c.id)?.parsedAttrs.instances
+              .nodes.length
+          : undefined,
+      dependsOnChoice:
+        ambiguous &&
+        draftDependencies(joined[c.variant]!, c).some(
+          dep => dep !== c && needsChoice(modelDraftChangeKey(dep))
+        ),
+      conflict: c.modelConflict || !!c.staleBase || needsChoice(modelDraftChangeKey(c)),
+      locked: c.kind === 'diagram' && lockedDraftIds.value.has(c.id),
+    }))
   })
 
   const offerModelDraft = (snapshot: ModelEditorDraftSnapshot | null): void => {
+    variants.value = snapshot ? [snapshot] : []
+    conflicts.value = new Set()
+    checkingVersions.value = new Set()
     decidedDraftKeys.value = []
     draftPromptDismissed.value = false
     if (!snapshot || !model.value) {
@@ -286,7 +354,6 @@ export const useModelEditor = (): ModelEditorReturn => {
       ownerId: model.value.ownerId,
     }
     if (listModelDraftChanges(snapshot, baseline).length === 0) {
-      clearModelEditorDraft(snapshot.model.id)
       pendingModelDraft.value = null
       draftBaselineModel.value = null
       return
@@ -295,69 +362,101 @@ export const useModelEditor = (): ModelEditorReturn => {
     pendingModelDraft.value = snapshot
   }
 
-  const settleDraftPrompt = (): void => {
-    const snapshot = pendingModelDraft.value
-    const baseline = draftBaselineModel.value
-    if (!snapshot || !baseline) {
-      pendingModelDraft.value = null
-      return
+  const settleDraftPrompt = (keys: string[]): void => {
+    decidedDraftKeys.value.push(...keys)
+    personal.value?.decide(keys)
+    dropDraftUntilNextEdit = false
+    editRevision.value++
+    persistModelDraft()
+    const legacy = variants.value.find(v => v.source === 'legacy')
+    if (legacy && model.value && personal.value?.status !== 'error') {
+      const decided = new Set(decidedDraftKeys.value)
+      const rest = {
+        ...legacy,
+        nodes: legacy.nodes.filter(row => !decided.has(`node:${row.id}`)),
+        links: legacy.links.filter(row => !decided.has(`link:${row.id}`)),
+        diagrams: legacy.diagrams.filter(row => !decided.has(`diagram:${row.id}`)),
+        modelDirty: !decided.has(`model:${model.value.id}`) && legacy.modelDirty !== false,
+      }
+      if (draftBaselineModel.value && listModelDraftChanges(rest, draftBaselineModel.value).length)
+        saveModelEditorDraft(model.value.id, rest)
+      else clearModelEditorDraft(model.value.id)
     }
-    if (pendingDraftChanges.value.length > 0) {
-      saveModelEditorDraft(snapshot.model.id, snapshot)
-      return
+    if (!pendingDraftChanges.value.length) {
+      offerModelDraft(null)
     }
-    if (listModelDraftChanges(snapshot, baseline).length > 0) {
-      saveModelEditorDraft(snapshot.model.id, snapshot)
-    } else {
-      clearModelEditorDraft(snapshot.model.id)
-    }
-    pendingModelDraft.value = null
-    draftBaselineModel.value = null
-    decidedDraftKeys.value = []
-    draftPromptDismissed.value = false
   }
 
-  const restoreDraftChange = (change: ModelDraftChange): void => {
-    const snapshot = pendingModelDraft.value
+  const applyRecovered = (snapshot: ModelEditorDraftSnapshot, change: ModelDraftChange): void => {
     const slice = draftEditorSlice()
     if (!snapshot || !slice || !model.value) return
     const next = restoreDraftChangeInEditor(slice, snapshot, change)
-    if (change.kind === 'node') {
-      const restored = next.nodes.find(item => item.id === change.id)
-      if (!restored) return
-      const copy = markRaw(restored)
-      state.value.nodes = next.nodes.map(item => (item.id === change.id ? copy : item))
-      partialStore.syncLocalNode(copy)
-    } else if (change.kind === 'link') {
-      const restored = next.links.find(item => item.id === change.id)
-      if (!restored) return
-      const copy = markRaw(restored)
-      state.value.links = next.links.map(item => (item.id === change.id ? copy : item))
-      partialStore.syncLocalLink(copy)
-    } else if (change.kind === 'diagram') {
+    if (change.kind === 'diagram') {
       const restored = next.diagrams.find(item => item.id === change.id)
       if (!restored) return
       const copy = reactive(restored)
       void copy.parsedAttrs
       state.value.diagrams = next.diagrams.map(item => (item.id === change.id ? copy : item))
-    } else {
+    } else if (change.kind === 'model') {
       model.value.name = next.model.name
       model.value.version = next.model.version
       model.value.ownerId = next.model.ownerId
-      modelInitialName.value = next.model.name
       modelDirty.value = true
     }
-    decidedDraftKeys.value = [...decidedDraftKeys.value, modelDraftChangeKey(change)]
-    settleDraftPrompt()
+  }
+
+  async function checkDraftLocks(id: string) {
+    const result = await apiGet<PaginatedResponse<DiagramLockStatusResponse>>(
+      `/diagram-locks?modelId=${encodeURIComponent(id)}`
+    )
+    if (!result.success || id !== model.value?.id) return false
+    lockedDraftIds.value = new Set(
+      paginatedContent(result.data)
+        .filter(l => l.isLocked && !ownsEditorLease(l.diagramId, l.lockEpoch))
+        .map(l => l.diagramId)
+    )
+    return true
+  }
+
+  const restoreDraftChange = async (change: ModelDraftChange) => {
+    const snapshot = variants.value[change.variant ?? 0]
+    if (!snapshot || !model.value || draftOwner !== userId() || change.dependsOnChoice) return
+    if (change.checking || checkingVersions.value.has(modelDraftChangeKey(change))) return
+    if (change.kind === 'diagram' && change.status !== 'new') {
+      if (!(await checkDraftLocks(model.value.id)) || lockedDraftIds.value.has(change.id)) return
+    }
+    if (
+      snapshot !== variants.value[change.variant ?? 0] ||
+      decidedDraftKeys.value.includes(modelDraftChangeKey(change))
+    )
+      return
+    const joined = withSharedDependencies(snapshot, variants.value)
+    const decided = new Set(decidedDraftKeys.value)
+    const required = draftDependencies(joined, change).filter(
+      item => !decided.has(modelDraftChangeKey(item))
+    )
+    // A diagram may bring thousands of temporary nodes. Replace the arrays only once.
+    const ids = new Set(required.map(modelDraftChangeKey))
+    const nodes = joined.nodes
+      .filter(n => ids.has(`node:${n.id}`))
+      .map(n => markRaw(clonePlainDeep(n)))
+    const links = joined.links
+      .filter(l => ids.has(`link:${l.id}`))
+      .map(l => markRaw(clonePlainDeep(l)))
+    if (nodes.length) {
+      state.value.nodes = [...state.value.nodes.filter(n => !ids.has(`node:${n.id}`)), ...nodes]
+      nodes.forEach(partialStore.syncLocalNode)
+    }
+    if (links.length) {
+      state.value.links = [...state.value.links.filter(l => !ids.has(`link:${l.id}`)), ...links]
+      links.forEach(partialStore.syncLocalLink)
+    }
+    if (change.kind === 'diagram' || change.kind === 'model') applyRecovered(snapshot, change)
+    settleDraftPrompt(required.map(modelDraftChangeKey))
   }
 
   const discardDraftChange = (change: ModelDraftChange): void => {
-    const snapshot = pendingModelDraft.value
-    const slice = draftEditorSlice()
-    if (!snapshot || !slice) return
-    pendingModelDraft.value = discardDraftChangeInSnapshot(snapshot, slice, change)
-    decidedDraftKeys.value = [...decidedDraftKeys.value, modelDraftChangeKey(change)]
-    settleDraftPrompt()
+    settleDraftPrompt([modelDraftChangeKey(change)])
   }
 
   const dismissDraftPrompt = (): void => {
@@ -366,12 +465,22 @@ export const useModelEditor = (): ModelEditorReturn => {
 
   const forgetModelDraft = (): void => {
     dropDraftUntilNextEdit = true
+    pendingLocalWrite.value = false
     if (draftSaveTimer !== null) {
       clearTimeout(draftSaveTimer)
       draftSaveTimer = null
     }
-    const modelId = model.value?.id ?? pendingModelDraft.value?.model.id
-    if (modelId) clearModelEditorDraft(modelId)
+    if (model.value && personal.value) {
+      personal.value.write({
+        schemaVersion: 1,
+        savedAt: Date.now(),
+        model: model.value,
+        nodes: [],
+        links: [],
+        diagrams: [],
+      })
+      void personal.value.flush()
+    }
     pendingModelDraft.value = null
     draftBaselineModel.value = null
     decidedDraftKeys.value = []
@@ -409,11 +518,17 @@ export const useModelEditor = (): ModelEditorReturn => {
   }
 
   onScopeDispose(() => {
+    if (draftSaveTimer) persistModelDraft()
+    loadGeneration++
+    if (draftInterval) clearInterval(draftInterval)
+    personal.value?.stop()
     disposeSaveErrorTimer()
     scopedReloadBinding = null
   })
 
   const hasUnsavedChanges = computed(() => {
+    // Editor node/link objects are markRaw; flags can change without replacing the array.
+    void editRevision.value
     const hasDirtyNodes = state.value.nodes.some(
       item => item._isNew || item._isDirty || item._isDeleted
     )
@@ -515,6 +630,12 @@ export const useModelEditor = (): ModelEditorReturn => {
   }
 
   const loadModel = async (): Promise<void> => {
+    if (draftSaveTimer) persistModelDraft()
+    personal.value?.stop()
+    personal.value = null
+    if (draftInterval) clearInterval(draftInterval)
+    if (draftSaveTimer) clearTimeout(draftSaveTimer)
+    dropDraftUntilNextEdit = false
     scopedReloadBinding?.invalidate()
     const generation = ++loadGeneration
     let resolveCatalogReady: () => void = () => undefined
@@ -577,7 +698,77 @@ export const useModelEditor = (): ModelEditorReturn => {
       resetLoadedNotationIds([])
       resetLoadedNotationCatalogIds([])
       state.value = shell.state
-      offerModelDraft(loadModelEditorDraft(modelId))
+      draftOwner = userId()
+      if (draftOwner && canEditByAccessPermission(shell.model)) {
+        const drafts = createPersonalDraft(draftOwner, modelId, createId(), () => void recover())
+        personal.value = drafts
+        async function recover() {
+          const modelId = shell.model.id
+          const meta = {
+            id: modelId,
+            name: shell.model.name,
+            version: shell.model.version,
+            ownerId: shell.model.ownerId,
+            updatedAt: shell.model.updatedAt,
+          }
+          const copies = await drafts.open(meta)
+          if (generation !== loadGeneration || draftOwner !== userId()) return
+          const legacy = loadModelEditorDraft(modelId)
+          if (legacy) copies.push({ ...legacy, source: 'legacy' })
+          const available = copies.filter(c => listModelDraftChanges(c, meta).length)
+          offerModelDraft(available[0] ?? null)
+          if (!available.length) return
+          variants.value = available
+          // Compare every variant, sharing a single request for an unloaded object.
+          // Keep late responses scoped to this offer, even on a same-model resync.
+          const pending = checkingVersions.value
+          const mismatches = conflicts.value
+          const loaded = new Map<string, { updatedAt?: string | null }>([
+            [`model:${modelId}`, meta],
+          ])
+          for (const row of shell.state.nodes) loaded.set(`node:${row.id}`, row)
+          for (const row of shell.state.links) loaded.set(`link:${row.id}`, row)
+          for (const row of shell.state.diagrams) loaded.set(`diagram:${row.id}`, row)
+          const missing = new Map<string, { variant: number; updatedAt?: string | null }[]>()
+          available.forEach((copy, variant) => {
+            for (const [key, row] of Object.entries(draftRows(copy))) {
+              if ('_isNew' in row && row._isNew) continue
+              const server = loaded.get(key)
+              if (server) {
+                if (row.updatedAt && row.updatedAt !== server.updatedAt)
+                  mismatches.add(`${variant}:${key}`)
+              } else {
+                const group = missing.get(key) ?? []
+                group.push({ variant, updatedAt: row.updatedAt })
+                missing.set(key, group)
+              }
+            }
+          })
+          for (const [key, group] of missing) {
+            pending.add(key)
+            const separator = key.indexOf(':')
+            const path = `/${key.slice(0, separator)}s/${encodeURIComponent(key.slice(separator + 1))}`
+            void apiGet<{ updatedAt?: string }>(path).then(result => {
+              for (const { variant, updatedAt } of group)
+                if (!result.success || updatedAt !== result.data.updatedAt)
+                  mismatches.add(`${variant}:${key}`)
+              pending.delete(key)
+            })
+          }
+          void checkDraftLocks(modelId)
+        }
+        void recover()
+        // Some tree operations mutate markRaw rows directly, bypassing the canvas debounce.
+        draftInterval = setInterval(() => {
+          if (draftOwner !== userId()) {
+            drafts.stop()
+            offerModelDraft(null)
+            return
+          }
+          if (hasUnsavedChanges.value && !draftSaveTimer && !isSaving.value) persistModelDraft()
+          if (pendingModelDraft.value && !draftPromptDismissed.value) void checkDraftLocks(modelId)
+        }, 4000)
+      }
       partialStore.resetPartialScopes(modelId, {
         scope: { kind: 'root' },
         page: shell.rootChildrenPage,
@@ -661,6 +852,8 @@ export const useModelEditor = (): ModelEditorReturn => {
   const saveChanges = async (): Promise<boolean> => {
     if (!model.value) return false
     if (saveOperationActive) return false
+    const generation = loadGeneration
+    const isCurrent = () => generation === loadGeneration && draftOwner === userId()
     saveOperationActive = true
     if (!isSaving.value) startSave()
     batchSaveConflict.value = null
@@ -682,22 +875,27 @@ export const useModelEditor = (): ModelEditorReturn => {
           saveProgress.value = msg
         },
         scheduleSaveErrorClear,
-        onIdsRemapped: maps => remapOpenSelection?.(maps),
+        isCurrent,
+        onMetadataSaved: persistModelDraft,
+        onIdsRemapped: maps => {
+          remapOpenSelection?.(maps)
+          personal.value?.remap(maps)
+          for (const variant of variants.value) remapDraftReferences(draftRows(variant), maps)
+          persistModelDraft()
+          editRevision.value++
+        },
       })
 
+      if (!isCurrent()) return false
       if (!success) {
+        persistModelDraft()
         return false
       }
 
       partialStore.reconcileMaterializedRows()
       invalidateTraceabilityDiagrams()
-      if (model.value) {
-        clearModelEditorDraft(model.value.id)
-        pendingModelDraft.value = null
-        draftBaselineModel.value = null
-        decidedDraftKeys.value = []
-        draftPromptDismissed.value = false
-      }
+      persistModelDraft()
+      void personal.value?.flush()
       completeSave(2500)
       return true
     } finally {
@@ -811,6 +1009,8 @@ export const useModelEditor = (): ModelEditorReturn => {
     })
 
   return {
+    draftStatus,
+    editRevision,
     model,
     state,
     isLoading,

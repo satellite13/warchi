@@ -2,21 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import DiagramEditorHeaderShell from "@/components/layout/DiagramEditorHeaderShell.vue"
+import DiagramEditorHeaderShell from '@/components/layout/DiagramEditorHeaderShell.vue'
 import IconToolbar, {
   type ToolbarButton,
   type ToolbarDropdownItem,
 } from '@/components/layout/IconToolbar.vue'
-import DiagramCanvasSettings from "./DiagramCanvasSettings.vue"
+import DiagramCanvasSettings from './DiagramCanvasSettings.vue'
 import { useFavorites } from '@/composables/useFavorites'
 import { useAuth } from '@/composables/useAuth'
-import {
-  getOwnerDisplayNameFromMap,
-  resolveOwnerDisplayNames,
-} from '@/utils/resolveOwnerNames'
+import { getOwnerDisplayNameFromMap, resolveOwnerDisplayNames } from '@/utils/resolveOwnerNames'
 import { formatDate } from '@/utils/formatDate'
 import { useFeatureGrants } from '@/composables/useFeatureGrants'
-import type { EdgePathType } from "../composables/useModelToolbarState"
+import type { EdgePathType } from '../composables/useModelToolbarState'
 
 import type { EditorDiagram } from '../types'
 
@@ -28,9 +25,13 @@ const props = withDefaults(
     modelVersion?: string
     hasActiveDiagram?: boolean
     canUndo?: boolean
+    draftStatus?: string
+    liveStatus?: string
+    liveState?: string
     canRedo?: boolean
     canShare?: boolean
     canvasMode?: boolean
+    canvasElement?: HTMLElement | null
     hideToolbar?: boolean
     diagramName?: string
     diagramVersion?: string
@@ -85,6 +86,7 @@ const props = withDefaults(
     canRedo: false,
     canShare: false,
     canvasMode: false,
+    canvasElement: null,
     hideToolbar: false,
     diagramName: '',
     diagramVersion: '',
@@ -108,6 +110,9 @@ const props = withDefaults(
     showDiagramWikiButton: true,
     modelId: null,
     layoutBusy: false,
+    draftStatus: '',
+    liveStatus: '',
+    liveState: '',
     diagramLockBlockedByOther: false,
     diagramLockHolderDisplay: '',
     diagramLockServerNewer: false,
@@ -129,9 +134,7 @@ const { currentUser } = useAuth()
 const { isFavorite } = useFavorites()
 
 /** Элементы «для архитекторов»: авто-раскладка, wiki, JSON-инспектор и т.п. */
-const isArchitectOrAdmin = computed(
-  () => props.isAdmin || currentUser?.value?.role === 'architect'
-)
+const isArchitectOrAdmin = computed(() => props.isAdmin || currentUser?.value?.role === 'architect')
 
 /** Развитая группа: раскладка/вид/JSON — только архитектор и админ */
 const canUseAdvancedTools = isArchitectOrAdmin
@@ -150,6 +153,22 @@ const emit = defineEmits<{
   diagramLockRetry: []
   'update:defaultEdgeType': [value: EdgePathType]
 }>()
+
+function onToolbarAction(event: string) {
+  if (event === 'share-access') {
+    emit('share')
+    return
+  }
+  if (event === 'open-relation-matrix') {
+    emit('openRelationMatrix')
+    return
+  }
+  if (event === 'open-validation') {
+    emit('openValidation')
+    return
+  }
+  emit('action', event)
+}
 
 const isRenamingModel = ref(false)
 const editableModelName = ref('')
@@ -177,6 +196,7 @@ const cancelModelRename = () => {
 }
 
 const goToDiagramCompare = () => {
+  isVersionMenuOpen.value = false
   const id = props.modelId
   if (!id) return
   router.push({
@@ -197,49 +217,65 @@ const saveTitle = computed(() =>
   props.hasUnsavedChanges ? t('toolbar.saveChanges') : t('toolbar.noChanges')
 )
 
-const toolbarButtons = computed<ToolbarButton[]>(() => [
+const editingButtons = computed<ToolbarButton[]>(() => [
+  { icon: 'tune', event: 'canvas-settings', overflowPriority: 45 },
+  { icon: 'separator', event: 'sep-settings', separator: true },
   {
     icon: 'pan_tool',
     event: 'toggle-navigation-mode',
     title: t('toolbar.navigationMode'),
     active: props.navigationOnlyMode,
-    disabled: !props.hasActiveDiagram || props.isDiagramReadOnly,
+    disabled: !props.hasActiveDiagram,
+    overflowPriority: 85,
   },
   {
     icon: 'undo',
     event: 'undo',
     title: t('toolbar.undo'),
-    disabled: !props.canUndo || !props.hasActiveDiagram || props.isDiagramReadOnly,
+    disabled: !props.canUndo || !props.hasActiveDiagram,
+    overflowPriority: 90,
   },
   {
     icon: 'redo',
     event: 'redo',
     title: t('toolbar.redo'),
-    disabled: !props.canRedo || !props.hasActiveDiagram || props.isDiagramReadOnly,
+    disabled: !props.canRedo || !props.hasActiveDiagram,
+    overflowPriority: 90,
   },
   { icon: 'separator', event: 'sep-view', separator: true },
   {
     icon: 'zoom_in',
     event: 'zoom-in',
     title: t('toolbar.zoomIn'),
-    disabled: !props.hasActiveDiagram || props.isDiagramReadOnly,
+    disabled: !props.hasActiveDiagram,
+    overflowPriority: 70,
   },
   {
     icon: 'zoom_out',
     event: 'zoom-out',
     title: t('toolbar.zoomOut'),
-    disabled: !props.hasActiveDiagram || props.isDiagramReadOnly,
+    disabled: !props.hasActiveDiagram,
+    overflowPriority: 70,
   },
+])
+
+const toolbarButtons = computed<ToolbarButton[]>(() => [
+  ...(!props.isDiagramReadOnly ? editingButtons.value : []),
   {
     icon: 'more_vert',
     event: 'menu-view',
     title: t('toolbar.viewMenu'),
     disabled: !props.hasActiveDiagram,
+    overflowPriority: 60,
     dropdown: [
       { icon: 'fit_screen', label: t('toolbar.fitScreen'), event: 'fit-screen' },
       { icon: 'center_focus_strong', label: t('toolbar.zoomSelection'), event: 'zoom-selection' },
       { icon: 'restart_alt', label: t('toolbar.resetZoom'), event: 'reset-view' },
-      { icon: 'account_tree', label: t('toolbar.showDiagramInTree'), event: 'show-diagram-in-tree' },
+      {
+        icon: 'account_tree',
+        label: t('toolbar.showDiagramInTree'),
+        event: 'show-diagram-in-tree',
+      },
     ],
   },
   { icon: 'separator', event: 'sep-service', separator: true },
@@ -252,6 +288,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           event: 'run-validation-script',
           title: t('validationScripts.toolbarRun'),
           disabled: !props.hasActiveDiagram || props.toolbarLocked,
+          overflowPriority: 20,
         },
       ]
     : []),
@@ -262,6 +299,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           event: 'show-diagram-json',
           title: t('toolbar.showDiagramJson'),
           disabled: !props.hasActiveDiagram,
+          overflowPriority: 15,
         },
       ]
     : []),
@@ -272,6 +310,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           event: 'open-diagram-doc',
           title: t('models.diagramDocumentation'),
           disabled: !props.hasActiveDiagram,
+          overflowPriority: 15,
         },
       ]
     : []),
@@ -284,6 +323,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           icon: 'ios_share',
           event: 'menu-export',
           title: t('toolbar.exportMenu'),
+          overflowPriority: 15,
           // The menu also holds model-level actions that do not need an active
           // diagram (OEF import, model package export) — keep it clickable when
           // any of those is available; items gate themselves.
@@ -353,6 +393,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           badge: props.hasUnsavedChanges,
           variant: (props.hasUnsavedChanges ? 'primary' : 'default') as 'primary' | 'default',
           disabled: !props.canSave || !props.hasUnsavedChanges,
+          overflowPriority: 100,
         },
       ]
     : []),
@@ -365,6 +406,7 @@ const toolbarButtons = computed<ToolbarButton[]>(() => [
           event: 'close-diagram-without-save',
           title: t('toolbar.closeDiagramWithoutSave'),
           disabled: props.toolbarLocked,
+          overflowPriority: 10,
         },
       ]
     : []),
@@ -390,7 +432,12 @@ watch(
       authorNames.value = new Map()
       return
     }
-    authorNames.value = await resolveOwnerDisplayNames(ids, authorNames.value, currentUser?.value ?? null, '—')
+    authorNames.value = await resolveOwnerDisplayNames(
+      ids,
+      authorNames.value,
+      currentUser?.value ?? null,
+      '—'
+    )
   },
   { immediate: true, deep: false }
 )
@@ -406,6 +453,11 @@ function formatDiagramDate(value?: string | null): string {
 function selectVersion(id: string) {
   isVersionMenuOpen.value = false
   emit('selectDiagramVersion', id)
+}
+
+function createBaseline() {
+  isVersionMenuOpen.value = false
+  emit('createBaseline')
 }
 
 function onVersionMenuPointerDown(event: PointerEvent): void {
@@ -438,21 +490,91 @@ const canShowBaseline = computed(
 
 const canCreateBaseline = computed(() => canShowBaseline.value && !props.baselineCreating)
 
-const canShowRelationMatrix = computed(
-  () => hasGrant('model.relationMatrix') && !!props.modelId
-)
+const canShowRelationMatrix = computed(() => hasGrant('model.relationMatrix') && !!props.modelId)
 
-const canShowDiagramCompare = computed(
-  () => hasGrant('model.compareVersions') && !!props.modelId
+const canShowDiagramCompare = computed(() => hasGrant('model.compareVersions') && !!props.modelId)
+
+const showLockHolder = computed(
+  () =>
+    props.diagramLockBlockedByOther ||
+    props.diagramLockLost ||
+    (props.isDiagramReadOnly &&
+      !!props.diagramLockHolderDisplay &&
+      props.diagramLockHolderDisplay !== '—')
 )
 
 const canShowValidationReport = computed(
   () => hasGrant('model.validationReport') && !!props.modelId
 )
 
+const secondaryActions = computed(() => {
+  const actions: ToolbarButton[] = []
+  if (canShowRelationMatrix.value)
+    actions.push({
+      icon: 'grid_view',
+      event: 'open-relation-matrix',
+      title: t('models.relationMatrixOpen'),
+    })
+  if (canShowValidationReport.value)
+    actions.push({
+      icon: 'fact_check',
+      event: 'open-validation',
+      title: t('models.validationReportOpen'),
+    })
+  if (props.canShare)
+    actions.push({ icon: 'share', event: 'share-access', title: t('toolbar.shareAccess') })
+  if (props.showModelWikiButton)
+    actions.push({ icon: 'article', event: 'open-model-doc', title: t('models.documentation') })
+  return actions
+})
+const compactButtons = computed(() => [
+  ...toolbarButtons.value,
+  ...secondaryActions.value.map(button => ({ ...button, overflowPriority: 5 })),
+])
+
+const syncIcons: Record<string, string> = {
+  synced: 'cloud_done',
+  local: 'sync_saved_locally',
+  offline: 'cloud_off',
+  conflict: 'sync_problem',
+  error: 'error',
+  limit: 'warning',
+  locked: 'cloud_lock',
+  watching: 'visibility',
+  reconnecting: 'sync',
+  unavailable: 'cloud_off',
+  ended: 'sync_disabled',
+}
+const syncIndicators = computed(() =>
+  [
+    { key: 'live', state: props.liveState || 'watching', text: props.liveStatus },
+    {
+      key: 'draft',
+      state: props.draftStatus,
+      text: props.draftStatus && t(`models.draftSync.${props.draftStatus}`),
+    },
+  ].filter(item => item.text)
+)
+
+const notationDetails = computed(() =>
+  [
+    props.diagramTypeBadge,
+    [props.notationName, props.notationVersion].filter(Boolean).join(' '),
+    props.notationOwnerInfo,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+)
+
 const SPECTATOR_AVATAR_COLORS = [
-  '#f24726', '#ff9eb1', '#7b68ee', '#00c3a5',
-  '#28a745', '#ffab00', '#2d7ff9', '#a25ddc',
+  '#f24726',
+  '#ff9eb1',
+  '#7b68ee',
+  '#00c3a5',
+  '#28a745',
+  '#ffab00',
+  '#2d7ff9',
+  '#a25ddc',
 ]
 
 /** Стабичный персональный цвет участника (как в Miro) по id/имени. */
@@ -463,7 +585,10 @@ function avatarColor(id: string): string {
 }
 
 function spectatorInitials(name: string): string {
-  const parts = name.trim().split(/[\s.]+/).filter(Boolean)
+  const parts = name
+    .trim()
+    .split(/[\s.]+/)
+    .filter(Boolean)
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
   return name.slice(0, 2).toUpperCase()
 }
@@ -472,97 +597,31 @@ function spectatorInitials(name: string): string {
 <template>
   <DiagramEditorHeaderShell
     :canvas-mode="canvasMode"
+    :canvas-element="canvasElement"
     :hide-toolbar="hideToolbar"
     :version="modelVersion"
     :back-title="t('toolbar.backToModels')"
     @back="router.push({ name: 'models' })"
   >
-    <template #toolbar>
-      <div class="model-header__tools" role="toolbar">
-        <DiagramCanvasSettings
-          v-if="!isDiagramReadOnly"
-          :buttons="canvasToggleButtons"
-          :link-types="defaultLinkTypeOptions"
-          :default-edge-type="defaultEdgeType"
-          :disabled="!hasActiveDiagram"
-          @action="emit('action', $event)"
-          @update:default-edge-type="emit('update:defaultEdgeType', $event)"
-        />
-        <div v-if="!isDiagramReadOnly" class="model-header__tools-sep" />
-        <IconToolbar :buttons="toolbarButtons" @action="emit('action', $event)" />
-      </div>
-    </template>
-    <template #canvas-extra>
-    <div
-      v-if="hasActiveDiagram && !diagramLockBlockedByOther && (diagramSpectators?.length ?? 0) > 0"
-      class="model-header__spectators"
-    >
-      <span
-        v-for="(s, i) in diagramSpectators!.slice(0, 3)"
-        :key="s.userId"
-        class="model-header__spectator-avatar"
-        :style="{ zIndex: 3 - i, background: avatarColor(s.userId || s.displayName) }"
-        :title="s.displayName"
-      >{{ spectatorInitials(s.displayName) }}</span>
-      <span
-        v-if="diagramSpectators!.length > 3"
-        class="model-header__spectator-avatar model-header__spectator-avatar--overflow"
-        :style="{ zIndex: 0 }"
-        :title="diagramSpectators!.slice(3).map((s) => s.displayName).join(', ')"
-      >+{{ diagramSpectators!.length - 3 }}</span>
-    </div>
-    <div
-      v-if="diagramLockBlockedByOther || diagramLockLost"
-      class="model-header__diagram-lock-group"
-    >
-      <span
-        v-if="diagramLockBlockedByOther"
-        class="model-header__spectator-avatar model-header__spectator-avatar--holder"
-        :title="t('models.diagramLockHeldBy', { name: diagramLockHolderDisplay || '—' })"
-      >{{ spectatorInitials(diagramLockHolderDisplay || '—') }}</span>
-      <span
-        v-else
-        class="model-header__spectator-avatar model-header__spectator-avatar--holder model-header__spectator-avatar--warn"
-        :title="t('models.diagramLockLost')"
+    <template #toolbar="{ density }">
+      <IconToolbar
+        :buttons="density === 'compact' ? compactButtons : toolbarButtons"
+        overflow-enabled
+        :more-label="t('toolbar.moreActions')"
+        @action="onToolbarAction"
       >
-        <svg viewBox="0 0 16 16" fill="none" class="model-header__spectator-avatar__icon">
-          <rect x="3" y="7" width="10" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-          <path d="M5 7V5a3 3 0 016 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-        </svg>
-      </span>
-      <button
-        type="button"
-        class="lock-retry-btn"
-        :title="t('models.diagramLockRetryEdit')"
-        :aria-label="t('models.diagramLockRetryEdit')"
-        @click="emit('diagramLockRetry')"
-      >
-        <svg viewBox="0 0 16 16" fill="none" class="lock-retry-btn__icon">
-          <path d="M13.5 8a5.5 5.5 0 11-1.6-3.9L13.5 5.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M13.5 2.5v3.2h-3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-      <button
-        v-if="diagramLockServerNewer"
-        type="button"
-        class="lock-reload-btn"
-        @click="emit('diagramLockReload')"
-      >
-        <svg class="lock-reload-btn__icon" viewBox="0 0 14 14" fill="none">
-          <path d="M12 2v3.5h-3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M10.8 8.5a4.5 4.5 0 11-.9-5.2L12 5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        {{ t('models.diagramLockReload') }}
-      </button>
-    </div>
-    <span
-      v-else-if="isDiagramReadOnly"
-      class="model-header__readonly-indicator"
-      :title="t('models.viewOnly')"
-    >
-      <UiIcon name="visibility" class="model-header__readonly-icon" />
-      <span class="model-header__readonly-text">{{ t('models.viewOnly') }}</span>
-    </span>
+        <template #canvas-settings="{ inMenu }">
+          <DiagramCanvasSettings
+            :in-menu="inMenu"
+            :buttons="canvasToggleButtons"
+            :link-types="defaultLinkTypeOptions"
+            :default-edge-type="defaultEdgeType"
+            :disabled="!hasActiveDiagram"
+            @action="emit('action', $event)"
+            @update:default-edge-type="emit('update:defaultEdgeType', $event)"
+          />
+        </template>
+      </IconToolbar>
     </template>
     <template #title>
       <div class="model-header__title-wrap">
@@ -579,7 +638,7 @@ function spectatorInitials(name: string): string {
           v-else
           type="button"
           class="model-header__title-btn"
-          :title="canEditModel ? t('toolbar.renameModel') : t('models.viewOnly')"
+          :title="`${modelName} · ${canEditModel ? t('toolbar.renameModel') : t('models.viewOnly')}`"
           :disabled="!canEditModel"
           @click="canEditModel && startModelRename()"
         >
@@ -588,31 +647,26 @@ function spectatorInitials(name: string): string {
         </button>
       </div>
     </template>
-    <template #left-extra>
-      <!-- DGTW-4060: standalone-кнопка compare_arrows удалена — сравнение в меню версии
-           (тот же грант model.compareVersions). -->
-      <AppTooltip v-if="canShowRelationMatrix" :text="t('models.relationMatrixOpen')" placement="bottom">
-        <button type="button" class="deh-icon-btn" @click="emit('openRelationMatrix')">
-          <UiIcon name="grid_view" />
-        </button>
-      </AppTooltip>
-      <AppTooltip v-if="canShowValidationReport" :text="t('models.validationReportOpen')" placement="bottom">
-        <button type="button" class="deh-icon-btn" @click="emit('openValidation')">
-          <UiIcon name="fact_check" />
-        </button>
-      </AppTooltip>
-      <AppTooltip v-if="canShare" :text="t('toolbar.shareAccess')" placement="bottom">
-        <button type="button" class="deh-icon-btn" @click="emit('share')">
-          <UiIcon name="share" />
-        </button>
-      </AppTooltip>
-      <AppTooltip v-if="showModelWikiButton" :text="t('models.documentation')" placement="bottom">
-        <button type="button" class="deh-icon-btn" @click="emit('action', 'open-model-doc')">
-          <UiIcon name="article" />
-        </button>
-      </AppTooltip>
+    <template #left-extra="{ density }">
+      <template v-if="density !== 'compact' || hideToolbar">
+        <AppTooltip
+          v-for="btn in secondaryActions"
+          :key="btn.event"
+          :text="btn.title"
+          placement="bottom"
+        >
+          <button
+            type="button"
+            class="deh-icon-btn"
+            :aria-label="btn.title"
+            @click="onToolbarAction(btn.event)"
+          >
+            <UiIcon :name="btn.icon" />
+          </button>
+        </AppTooltip>
+      </template>
     </template>
-    <template #info>
+    <template #diagram-version>
       <template v-if="diagramName">
         <template v-if="diagramVersions && diagramVersions.length > 0">
           <div ref="versionMenuRef" class="version-switch">
@@ -625,27 +679,39 @@ function spectatorInitials(name: string): string {
               @click="isVersionMenuOpen = !isVersionMenuOpen"
             >
               <!-- DGTW-4060: звезда избранного удалена из триггера — избранное в дереве диаграмм. -->
-              <span class="version-switch__label">{{ selectedVersion?.version ?? diagramVersion }}</span>
+              <span class="version-switch__label">{{
+                selectedVersion?.version ?? diagramVersion
+              }}</span>
               <UiIcon name="arrow_drop_down" class="version-switch__caret" />
             </button>
             <div v-if="isVersionMenuOpen" class="version-switch__menu" role="menu">
               <div class="version-switch__title">{{ t('models.version') }}</div>
+              <div v-if="notationDetails" class="version-switch__details">
+                {{ notationDetails }}
+              </div>
               <div class="version-switch__meta">
                 <div class="version-switch__meta-row">
                   <UiIcon name="person" class="version-switch__meta-icon" />
                   <span class="version-switch__meta-label">{{ t('models.author') }}</span>
-                  <span class="version-switch__meta-value">{{ authorLabel(selectedVersion?.ownerId) }}</span>
+                  <span class="version-switch__meta-value">{{
+                    authorLabel(selectedVersion?.ownerId)
+                  }}</span>
                 </div>
                 <div class="version-switch__meta-row">
                   <UiIcon name="schedule" class="version-switch__meta-icon" />
                   <span class="version-switch__meta-label">{{ t('models.createdAt') }}</span>
-                  <span class="version-switch__meta-value">{{ formatDiagramDate(selectedVersion?.createdAt) }}</span>
+                  <span class="version-switch__meta-value">{{
+                    formatDiagramDate(selectedVersion?.createdAt)
+                  }}</span>
                 </div>
                 <div class="version-switch__meta-row">
                   <UiIcon name="edit" class="version-switch__meta-icon" />
                   <span class="version-switch__meta-label">{{ t('models.lastModified') }}</span>
                   <span class="version-switch__meta-value">
-                    {{ formatDiagramDate(selectedVersion?.updatedAt) }}<template v-if="selectedVersion?.updatedBy"> · {{ authorLabel(selectedVersion.updatedBy) }}</template>
+                    {{ formatDiagramDate(selectedVersion?.updatedAt)
+                    }}<template v-if="selectedVersion?.updatedBy">
+                      · {{ authorLabel(selectedVersion.updatedBy) }}</template
+                    >
                   </span>
                 </div>
               </div>
@@ -681,7 +747,7 @@ function spectatorInitials(name: string): string {
                 type="button"
                 class="version-switch__item"
                 role="menuitem"
-                @click="isVersionMenuOpen = false; goToDiagramCompare()"
+                @click="goToDiagramCompare"
               >
                 <UiIcon name="compare_arrows" />
                 <span>{{ t('models.compareDiagramVersions') }}</span>
@@ -692,95 +758,147 @@ function spectatorInitials(name: string): string {
                 class="version-switch__item"
                 :disabled="!canCreateBaseline"
                 role="menuitem"
-                @click="isVersionMenuOpen = false; emit('createBaseline')"
+                @click="createBaseline"
               >
                 <UiIcon name="bookmark_add" />
                 <span>{{ t('models.createBaseline') }}</span>
               </button>
             </div>
-            <span
-              v-if="baselineError"
-              class="model-header__baseline-error"
-              :title="baselineError"
-            >!</span>
+            <span v-if="baselineError" class="model-header__baseline-error" :title="baselineError"
+              >!</span
+            >
           </div>
         </template>
         <template v-else-if="diagramVersion">
           <span class="model-header__version" :title="diagramName">{{ diagramVersion }}</span>
         </template>
+      </template>
+    </template>
+    <template #info="{ density }">
+      <div
+        v-if="notationName || diagramTypeBadge || !diagramName"
+        class="model-header__metadata"
+        :class="{ 'model-header__metadata--upgrade': notationName && newerNotationVersion }"
+      >
         <span
-          v-if="diagramTypeBadge"
+          v-if="diagramTypeBadge && density !== 'compact'"
           class="model-header__type-badge"
           data-testid="diagram-type-badge"
           :title="diagramTypeBadge"
-        >{{ diagramTypeBadge }}</span>
-      </template>
-      <template v-if="notationName">
-        <span class="model-header__info-label">{{ t('toolbar.notationLabel') }}:</span>
-        <button
-          v-if="canOpenNotation && notationId"
-          type="button"
-          class="model-header__info-link"
-          :title="t('toolbar.openNotationEditor')"
-          @click="emit('openNotation', notationId)"
+          >{{ diagramTypeBadge }}</span
         >
-          <span class="model-header__info-value">{{ notationName }}</span>
-          <span v-if="notationVersion" class="model-header__version">{{ notationVersion }}</span>
-        </button>
-        <template v-else>
-          <span class="model-header__info-value">{{ notationName }}</span>
-          <span v-if="notationVersion" class="model-header__version">{{ notationVersion }}</span>
+        <template v-if="notationName">
+          <span v-if="density !== 'compact'" class="model-header__info-label"
+            >{{ t('toolbar.notationLabel') }}:</span
+          >
+          <component
+            :is="canOpenNotation && notationId ? 'button' : 'span'"
+            :type="canOpenNotation && notationId ? 'button' : undefined"
+            class="model-header__info-link"
+            :title="
+              canOpenNotation && notationId
+                ? `${t('toolbar.openNotationEditor')}: ${notationDetails}`
+                : notationDetails
+            "
+            @click="canOpenNotation && notationId && emit('openNotation', notationId)"
+          >
+            <UiIcon name="info" :alt="notationDetails" />
+            <span class="model-header__info-value">{{ notationName }}</span>
+            <span v-if="notationVersion && density !== 'compact'" class="model-header__version">{{
+              notationVersion
+            }}</span>
+          </component>
+          <button
+            v-if="newerNotationVersion"
+            type="button"
+            class="model-header__notation-upgrade"
+            :title="`${t('diagram.migrateNotationTitle')}: ${newerNotationVersion}`"
+            :class="{ 'model-header__notation-upgrade--compact': density === 'compact' }"
+            @click="emit('migrateNotation')"
+          >
+            <UiIcon name="upgrade" class="model-header__notation-upgrade-icon" />
+            <span v-if="density !== 'compact'">{{ newerNotationVersion }}</span>
+          </button>
         </template>
-        <button
-          v-if="newerNotationVersion"
-          type="button"
-          class="model-header__notation-upgrade"
-          :title="t('diagram.migrateNotationTitle')"
-          @click="emit('migrateNotation')"
-        >
-          <UiIcon name="upgrade" class="model-header__notation-upgrade-icon" />
-          <span>{{ newerNotationVersion }}</span>
-        </button>
-      </template>
-      <span v-if="notationOwnerInfo" class="model-header__info-owner">{{ notationOwnerInfo }}</span>
-      <span v-if="!diagramName" class="model-header__info-muted">{{ t('models.noDiagramSelected') }}</span>
+        <span v-if="notationOwnerInfo && density !== 'compact'" class="model-header__info-owner">{{
+          notationOwnerInfo
+        }}</span>
+        <span v-if="!diagramName" class="model-header__info-muted">{{
+          t('models.noDiagramSelected')
+        }}</span>
+      </div>
     </template>
-    <template #center-extra>
+    <template #center-extra="{ compact, minimal }">
+      <AppTooltip v-for="indicator in syncIndicators" :key="indicator.key" :text="indicator.text">
+        <small
+          :role="indicator.state === 'error' ? 'alert' : 'status'"
+          class="model-header__sync"
+          :class="{
+            'model-header__sync--warning': ['conflict', 'limit', 'offline', 'unavailable'].includes(
+              indicator.state
+            ),
+          }"
+          :aria-label="indicator.text"
+          tabindex="0"
+        >
+          <UiIcon :name="syncIcons[indicator.state] ?? 'sync'" tint />
+        </small>
+      </AppTooltip>
       <div
-        v-if="hasActiveDiagram && !diagramLockBlockedByOther && (diagramSpectators?.length ?? 0) > 0"
+        v-if="
+          hasActiveDiagram && !diagramLockBlockedByOther && (diagramSpectators?.length ?? 0) > 0
+        "
         class="model-header__spectators"
       >
         <span
-          v-for="(s, i) in diagramSpectators!.slice(0, 3)"
+          v-for="(s, i) in diagramSpectators.slice(0, compact ? 1 : 3)"
           :key="s.userId"
           class="model-header__spectator-avatar"
           :style="{ zIndex: 3 - i, background: avatarColor(s.userId || s.displayName) }"
           :title="s.displayName"
-        >{{ spectatorInitials(s.displayName) }}</span>
+          >{{ spectatorInitials(s.displayName) }}</span
+        >
         <span
-          v-if="diagramSpectators!.length > 3"
+          v-if="diagramSpectators.length > (compact ? 1 : 3)"
           class="model-header__spectator-avatar model-header__spectator-avatar--overflow"
           :style="{ zIndex: 0 }"
-          :title="diagramSpectators!.slice(3).map((s) => s.displayName).join(', ')"
-        >+{{ diagramSpectators!.length - 3 }}</span>
+          :title="
+            diagramSpectators
+              .slice(compact ? 1 : 3)
+              .map(s => s.displayName)
+              .join(', ')
+          "
+          >+{{ diagramSpectators.length - (compact ? 1 : 3) }}</span
+        >
       </div>
-      <div
-        v-if="diagramLockBlockedByOther || diagramLockLost"
-        class="model-header__diagram-lock-group"
-      >
+      <div v-if="showLockHolder" class="model-header__diagram-lock-group">
         <span
-          v-if="diagramLockBlockedByOther"
+          v-if="diagramLockBlockedByOther || diagramLockHolderDisplay"
           class="model-header__spectator-avatar model-header__spectator-avatar--holder"
           :title="t('models.diagramLockHeldBy', { name: diagramLockHolderDisplay || '—' })"
-        >{{ spectatorInitials(diagramLockHolderDisplay || '—') }}</span>
+          >{{ spectatorInitials(diagramLockHolderDisplay || '—') }}</span
+        >
         <span
           v-else
           class="model-header__spectator-avatar model-header__spectator-avatar--holder model-header__spectator-avatar--warn"
           :title="t('models.diagramLockLost')"
         >
           <svg viewBox="0 0 16 16" fill="none" class="model-header__spectator-avatar__icon">
-            <rect x="3" y="7" width="10" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-            <path d="M5 7V5a3 3 0 016 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            <rect
+              x="3"
+              y="7"
+              width="10"
+              height="8"
+              rx="1.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+            />
+            <path
+              d="M5 7V5a3 3 0 016 0v2"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
           </svg>
         </span>
         <button
@@ -791,36 +909,87 @@ function spectatorInitials(name: string): string {
           @click="emit('diagramLockRetry')"
         >
           <svg viewBox="0 0 16 16" fill="none" class="lock-retry-btn__icon">
-            <path d="M13.5 8a5.5 5.5 0 11-1.6-3.9L13.5 5.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M13.5 2.5v3.2h-3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            <path
+              d="M13.5 8a5.5 5.5 0 11-1.6-3.9L13.5 5.7"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M13.5 2.5v3.2h-3.2"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
         </button>
         <button
           v-if="diagramLockServerNewer"
           type="button"
           class="lock-reload-btn"
+          :class="{ 'lock-reload-btn--compact': compact }"
+          :title="t('models.diagramLockReload')"
+          :aria-label="t('models.diagramLockReload')"
           @click="emit('diagramLockReload')"
         >
           <svg class="lock-reload-btn__icon" viewBox="0 0 14 14" fill="none">
-            <path d="M12 2v3.5h-3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M10.8 8.5a4.5 4.5 0 11-.9-5.2L12 5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            <path
+              d="M12 2v3.5h-3.5"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M10.8 8.5a4.5 4.5 0 11-.9-5.2L12 5.5"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
-          {{ t('models.diagramLockReload') }}
+          <span v-if="!compact">{{ t('models.diagramLockReload') }}</span>
         </button>
       </div>
       <span
         v-else-if="isDiagramReadOnly"
+        role="status"
         class="model-header__readonly-indicator"
+        :class="{
+          'model-header__readonly-indicator--compact': compact,
+          'model-header__readonly-indicator--minimal': minimal,
+        }"
         :title="t('models.viewOnly')"
+        :aria-label="t('models.viewOnly')"
       >
-        <UiIcon name="visibility" class="model-header__readonly-icon" />
-        <span class="model-header__readonly-text">{{ t('models.viewOnly') }}</span>
+        <UiIcon name="visibility" class="model-header__readonly-icon" tint />
+        <span v-if="!compact" class="model-header__readonly-text">{{ t('models.viewOnly') }}</span>
       </span>
     </template>
   </DiagramEditorHeaderShell>
 </template>
 
 <style scoped>
+.model-header__sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.model-header__sync .ui-icon {
+  width: 17px;
+  height: 17px;
+}
+.model-header__sync--warning {
+  color: var(--warning);
+}
+.model-header__sync[role='alert'] {
+  color: var(--danger);
+}
 .model-header__spectators {
   display: inline-flex;
   align-items: center;
@@ -895,7 +1064,9 @@ function spectatorInitials(name: string): string {
   color: var(--primary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.15s, box-shadow 0.15s;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
 }
 
 .lock-retry-btn:hover {
@@ -918,43 +1089,12 @@ function spectatorInitials(name: string): string {
   pointer-events: auto;
 }
 
-/* (lock-reload-btn styles above) */
-
-.model-header__tools {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 4px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-muted);
-}
-
-.model-header__tools-sep {
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--border);
-  flex-shrink: 0;
-}
-
-.model-header__tools :deep(.icon-toolbar) {
-  padding: 1px 2px;
-}
-
-.model-header__tools :deep(.icon-toolbar__btn) {
-  width: 30px;
-  height: 30px;
-}
-
-.model-header__tools :deep(.icon-toolbar__sep) {
-  margin: 0 4px;
-}
-
 /* Diagram version & baseline in main header info */
 .version-switch {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: none;
 }
 
 .version-switch__trigger {
@@ -962,7 +1102,6 @@ function spectatorInitials(name: string): string {
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  margin: 0 2px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
@@ -995,6 +1134,11 @@ function spectatorInitials(name: string): string {
   right: 0;
   z-index: 60;
   min-width: 210px;
+  max-width: min(360px, 100vw - 24px);
+  width: max-content;
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  box-sizing: border-box;
   padding: 8px 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1003,6 +1147,13 @@ function spectatorInitials(name: string): string {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.version-switch__details {
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 /* DGTW-4060: список версий скроллится внутри себя — действия (сравнение/baseline)
@@ -1170,6 +1321,20 @@ function spectatorInitials(name: string): string {
   cursor: help;
 }
 
+.model-header__metadata {
+  container: metadata / inline-size;
+  flex: 1;
+  min-width: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.model-header__metadata--upgrade {
+  min-width: 54px;
+}
+
 .model-header__info-label {
   font-size: 12px;
   color: var(--text-subtle);
@@ -1187,14 +1352,24 @@ function spectatorInitials(name: string): string {
 .model-header__info-link {
   display: inline-flex;
   align-items: center;
+  min-width: 22px;
   gap: 8px;
   border: none;
   background: transparent;
   padding: 0;
+}
+
+.model-header__info-link .ui-icon {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+
+button.model-header__info-link {
   cursor: pointer;
 }
 
-.model-header__info-link:hover .model-header__info-value {
+button.model-header__info-link:hover .model-header__info-value {
   color: var(--primary);
   text-decoration: underline;
 }
@@ -1261,7 +1436,8 @@ function spectatorInitials(name: string): string {
 
 .model-header__title-input {
   width: 220px;
-  max-width: 30vw;
+  max-width: 100%;
+  box-sizing: border-box;
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -1290,7 +1466,20 @@ function spectatorInitials(name: string): string {
   border: 1px solid var(--primary);
 }
 
-.model-header__readonly-icon :deep(.ui-icon) {
+.model-header__readonly-indicator--compact {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.model-header__readonly-indicator--minimal {
+  width: 18px;
+  border: none;
+  background: transparent;
+}
+
+.model-header__readonly-icon {
   width: 18px;
   height: 18px;
   opacity: 1;
@@ -1316,12 +1505,18 @@ function spectatorInitials(name: string): string {
   color: #fff;
   cursor: pointer;
   white-space: nowrap;
-  transition: filter 0.15s, box-shadow 0.15s;
+  transition:
+    filter 0.15s,
+    box-shadow 0.15s;
 }
 
 .lock-reload-btn:hover {
   filter: brightness(1.08);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+.lock-reload-btn--compact {
+  padding: 5px;
 }
 
 .lock-reload-btn__icon {
@@ -1343,6 +1538,8 @@ function spectatorInitials(name: string): string {
 }
 
 .model-header__version {
+  flex: none;
+  white-space: nowrap;
   font-size: 12px;
   font-family: 'SF Mono', 'Fira Code', monospace;
   color: var(--text-subtle);
@@ -1363,7 +1560,13 @@ function spectatorInitials(name: string): string {
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.model-header__notation-upgrade--compact {
+  padding: 4px;
 }
 
 .model-header__notation-upgrade:hover {
@@ -1376,4 +1579,42 @@ function spectatorInitials(name: string): string {
   height: 13px;
 }
 
+@container (max-width: 760px) {
+  .model-header__title-edit-icon {
+    display: none;
+  }
+  .model-header__diagram-lock-group {
+    gap: 4px;
+  }
+}
+
+/* These cutoffs use only the space left after the protected version and statuses. */
+@container metadata (max-width: 520px) {
+  .model-header__info-owner {
+    display: none;
+  }
+}
+@container metadata (max-width: 390px) {
+  .model-header__type-badge,
+  .model-header__info-label {
+    display: none;
+  }
+}
+@container metadata (max-width: 260px) {
+  .model-header__info-link .model-header__version,
+  .model-header__notation-upgrade > span {
+    display: none;
+  }
+  .model-header__notation-upgrade {
+    padding: 4px;
+  }
+}
+@container metadata (max-width: 90px) {
+  .model-header__info-link .ui-icon {
+    display: inline-block;
+  }
+  .model-header__info-value {
+    display: none;
+  }
+}
 </style>

@@ -77,10 +77,7 @@ import {
   type SaveAuditFix,
   type SaveAuditIssue,
 } from './utils/saveAudit'
-import {
-  createModelEditorDraftSnapshot,
-  saveModelEditorDraft,
-} from './composables/useModelEditorDraft'
+import { createModelEditorDraftSnapshot } from './composables/useModelEditorDraft'
 import { useModelEditorElementStyle } from './composables/useModelEditorElementStyle'
 import { useModelEditorToolbarActions } from './composables/useModelEditorToolbarActions'
 import { useNodeClipboard } from './composables/useNodeClipboard'
@@ -170,7 +167,10 @@ import type { LazyTreeSearchSelection } from './composables/useLazyTreeSearch'
 import { applyLocalModelDelta } from './utils/applyLocalModelDelta'
 import { applyDefaultCustomPropertyValuesFromAttrs } from '@/domain/attrs/customPropertyValues'
 
+const { currentUser, isAdmin } = useAuth()
 const {
+  draftStatus,
+  editRevision,
   model,
   state,
   isLoading,
@@ -225,7 +225,7 @@ const {
   scheduleDraftSave,
   persistModelDraft,
   partialStore,
-} = useModelEditor()
+} = useModelEditor(() => currentUser.value?.id ?? null)
 
 const loadedChildrenFor = computed(() => partialStore.store.loadedChildrenFor)
 const childrenPages = computed(() => partialStore.store.childrenPages)
@@ -286,7 +286,6 @@ const modelLiveSyncEnabled = computed(
   () => !!model.value && !isLoading.value && !errorMessage.value
 )
 
-const { currentUser, isAdmin } = useAuth()
 const { hasGrant } = useFeatureGrants()
 const { checkPermission } = usePermissions()
 const { t, locale } = useI18n()
@@ -384,8 +383,8 @@ const scopedReload = useModelScopedReload({
   },
   captureUnsavedDraft: () => {
     if (!model.value || !hasUnsavedChanges.value) return null
-    const snapshot = createModelEditorDraftSnapshot(state.value, model.value)
-    saveModelEditorDraft(model.value.id, snapshot)
+    const snapshot = createModelEditorDraftSnapshot(state.value, model.value, modelDirty.value)
+    persistModelDraft()
     return snapshot
   },
   presentUnsavedDraft: snapshot => {
@@ -467,6 +466,7 @@ const { canShare: canShareModel } = useCanShare(model, {
 })
 const diagramCanvasRef = ref<InstanceType<typeof ModelDiagramCanvas> | null>(null)
 const workspaceLayoutRef = ref<{ setRightCollapsed: (value: boolean) => void } | null>(null)
+const canvasAreaRef = ref<HTMLElement | null>(null)
 const treePanelRef = ref<InstanceType<typeof ModelTreePalettePanel> | null>(null)
 const focusedDraftToken = ref<string | null>(null)
 const showDraftPrompt = computed(
@@ -737,6 +737,7 @@ function onCommentBadgeClick(payload: { targetType: 'node' | 'edge'; instanceId:
 
 /** Несохранённые правки именно открытой диаграммы (canvas + участвующие узлы/связи). */
 const hasUnsavedDiagramChanges = computed(() => {
+  void editRevision?.value
   const diagram = activeDiagram.value
   if (!diagram) return false
   if (diagram._isDirty || diagram._isNew) return true
@@ -761,6 +762,8 @@ const {
   isDiagramReadOnly,
   remoteEditorPointer,
   diagramSpectators,
+  liveScene,
+  liveStatus,
   liveCanvasEpoch,
   onLiveCollaborationGesture,
   scheduleDebouncedLivePush,
@@ -793,6 +796,7 @@ const {
   canInspectDiagramJson,
   isSelectedDiagramPersistedOnServer,
   hasUnsavedDiagramChanges,
+  diagramScopeReady,
   currentUserId: computed(() => currentUser.value?.id ?? null),
   getDiagramRenderer: () => diagramRenderer.value,
   onDiagramCommentEvent: msg => {
@@ -861,8 +865,28 @@ async function handleReloadModelForDiagramLock() {
   })
 }
 
+const displayDiagram = computed(() => {
+  const row = activeDiagram.value
+  const scene = liveScene?.value
+  if (!row || !scene || !diagramLockBlockedByOther.value) return row
+  const instances = { nodes: scene.nodes, edges: scene.edges }
+  return { ...row, parsedAttrs: { ...row.parsedAttrs, instances } }
+})
+const liveLabel = computed(() =>
+  liveStatus?.value
+    ? t(`models.draftSync.${liveStatus.value}`, { name: diagramLockHolderName.value })
+    : ''
+)
 watch(
-  () => activeDiagram.value?.parsedAttrs.instances,
+  [diagramLockBlockedByOther, selectedDiagramId],
+  ([blocked, id], [wasBlocked, previousId]) => {
+    if (wasBlocked && !blocked && !hasUnsavedDiagramChanges.value && id && id === previousId) {
+      void diagramScope.reload(undefined, true)
+    }
+  }
+)
+watch(
+  [() => activeDiagram.value?.parsedAttrs.instances, editRevision, hasUnsavedDiagramChanges],
   () => {
     scheduleDebouncedLivePush()
   },
@@ -3014,7 +3038,7 @@ function applyIntegrityRepair(): void {
     return
   }
   const before = clonePlainDeep(diagram.parsedAttrs)
-  let next: DiagramAttrs | null = null
+  let next: DiagramAttrs | null
   if (pop.repair === 'remove-node') next = removeIntegrityNode(before, pop.instanceId)
   else if (pop.repair === 'remove-edge') next = removeIntegrityEdge(before, pop.instanceId)
   else if (pop.repair === 'dedupe-instance') next = dedupeIntegrityInstance(before, pop.instanceId)
@@ -3264,18 +3288,16 @@ const onHistoryShortcutCapture = (event: KeyboardEvent) => {
 }
 
 const onBeforeUnload = (event: BeforeUnloadEvent) => {
+  // An undo can also leave a pending removal with no dirty rows.
+  persistModelDraft()
   if (hasUnsavedChanges.value) {
-    // Синхронный флаш черновика: debounce 800 мс не должен успеть «пропустить» закрытие.
-    persistModelDraft()
     event.preventDefault()
   }
 }
 
 const onPageHide = (): void => {
   // pagehide — более надёжный момент на мобильных (iOS Safari), где beforeunload может не прийти.
-  if (hasUnsavedChanges.value) {
-    persistModelDraft()
-  }
+  persistModelDraft()
 }
 
 onMounted(async () => {
@@ -3317,6 +3339,10 @@ onBeforeUnmount(() => {
   <MainLayout>
     <template #header>
       <ModelEditorHeader
+        :canvas-element="canvasAreaRef"
+        :draft-status="draftStatus"
+        :live-status="liveLabel"
+        :live-state="liveStatus"
         :has-unsaved-changes="hasUnsavedChanges"
         :can-save="!isSaving && !isDiagramReadOnly && !lockLost"
         :toolbar-locked="isSaving"
@@ -3446,17 +3472,17 @@ onBeforeUnmount(() => {
           />
         </template>
 
-        <div class="model-canvas-area">
+        <div ref="canvasAreaRef" class="model-canvas-area">
           <ModelDiagramCanvas
             v-if="!activeDiagram || diagramScopeReady"
             :key="activeDiagram?.id ?? 'none'"
             ref="diagramCanvasRef"
-            :active-diagram="activeDiagram"
+            :active-diagram="displayDiagram"
             :read-only="isDiagramReadOnly"
             :diagram-dirty="Boolean(activeDiagram?._isDirty)"
             :navigation-only-mode="diagramNavigationOnlyMode"
-            :nodes="state.nodes"
-            :links="state.links"
+            :nodes="diagramLockBlockedByOther && liveScene ? liveScene.modelNodes : state.nodes"
+            :links="diagramLockBlockedByOther && liveScene ? liveScene.modelLinks : state.links"
             :relations="state.relations"
             :components="state.components"
             :node-types="state.nodeTypes"

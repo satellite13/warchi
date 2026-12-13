@@ -15,7 +15,6 @@ import {
   parseBatchSaveConflictDetails,
   refreshBatchSavedEntityTimestamps,
 } from './useModelBatchSave'
-import { withoutDeleted } from './modelEditorMappers'
 import {
   remapNodeIds,
   saveDiagrams,
@@ -38,6 +37,8 @@ type ExecuteModelEditorSaveOptions = {
   remoteCascadeConflictLinkIds?: ReadonlySet<string>
   onProgress: (msg: string) => void
   scheduleSaveErrorClear: () => void
+  onMetadataSaved?: () => void
+  isCurrent?: () => boolean
   onIdsRemapped?: (maps: {
     nodeIdMap: Record<string, string>
     linkIdMap: Record<string, string>
@@ -83,23 +84,34 @@ export async function executeModelEditorSave(
   }
 
   try {
-    const { ownerId, modelId, nodes, links, diagrams } = options.state.value
-
-    if (options.model.value && options.modelDirty.value) {
-      options.onProgress(t('models.saveUpdatingModel', { name: options.model.value.name }))
-      const { data } = await saveModelMetadata(options.model.value, options.modelCatalog.value)
-      options.model.value = data
-      options.modelInitialName.value = data.name
-      options.modelDirty.value = false
-    }
-
+    const submitted = options.modelDirty.value ? { ...modelValue } : null
     const forceBatch = options.pendingForceBatch.value
     options.pendingForceBatch.value = false
-
     await ensureDirtyPendingDiagramAttrsLoaded(() => options.state.value)
+    if (options.isCurrent?.() === false) return false
     applyDiagramGarbageSanitizeToState(options.state.value)
-
+    const { ownerId, modelId, nodes, links, diagrams } = options.state.value
+    const batchRequest = buildBatchSaveRequest(nodes, links, diagrams, { force: forceBatch })
+    const needsLegacySave = hasLegacyEntitySaveWork(nodes, links, diagrams)
     const blankNamedNodes = findBlankNamedBatchNodes(nodes)
+
+    if (submitted) {
+      options.onProgress(t('models.saveUpdatingModel', { name: submitted.name }))
+      const { data } = await saveModelMetadata(submitted, options.modelCatalog.value)
+      if (options.isCurrent?.() === false || !options.model.value) return false
+      const latest = options.model.value
+      const changed =
+        latest.name !== submitted.name ||
+        latest.version !== submitted.version ||
+        latest.ownerId !== submitted.ownerId
+      options.model.value = changed
+        ? { ...data, name: latest.name, version: latest.version, ownerId: latest.ownerId }
+        : data
+      options.modelInitialName.value = data.name
+      options.modelDirty.value = changed
+      options.onMetadataSaved?.()
+    }
+
     if (blankNamedNodes.length > 0) {
       options.saveError.value = t('models.batchSaveBlankNodeName', {
         count: blankNamedNodes.length,
@@ -111,19 +123,26 @@ export async function executeModelEditorSave(
     // Batch is the primary path for node/link/diagram create/update/delete.
     // Legacy per-entity pipeline remains only as a guarded fallback for unexpected
     // dirty state that somehow was not captured by buildBatchSaveRequest.
-    const batchRequest = buildBatchSaveRequest(nodes, links, diagrams, { force: forceBatch })
     if (hasBatchChanges(batchRequest)) {
       const batchResult = await batchSave(modelId, batchRequest)
+      if (options.isCurrent?.() === false) return false
       if (batchResult.success) {
         if (!isValidBatchResponse(batchResult.data)) {
           options.saveError.value = t('models.batchSaveInvalidResponse')
           options.scheduleSaveErrorClear()
           return false
         }
-        applyBatchRemapping(batchResult.data, nodes, links, diagrams, batchRequest)
+        const current = options.state.value
+        applyBatchRemapping(
+          batchResult.data,
+          current.nodes,
+          current.links,
+          current.diagrams,
+          batchRequest
+        )
         options.onIdsRemapped?.(batchResult.data)
         await refreshBatchSavedEntityTimestamps(
-          { nodes, links, diagrams },
+          { nodes: current.nodes, links: current.links, diagrams: current.diagrams },
           batchRequest,
           batchResult.data
         )
@@ -154,7 +173,7 @@ export async function executeModelEditorSave(
         options.scheduleSaveErrorClear()
         return false
       }
-    } else if (hasLegacyEntitySaveWork(nodes, links, diagrams)) {
+    } else if (needsLegacySave) {
       console.warn(
         '[ModelEditorSave] Unexpected dirty entity state without batch changes; falling back to legacy save pipeline'
       )
@@ -164,9 +183,17 @@ export async function executeModelEditorSave(
       await saveDiagrams(diagrams, ownerId, modelId, options.onProgress)
     }
 
-    options.state.value.nodes = withoutDeleted(options.state.value.nodes)
-    options.state.value.links = withoutDeleted(options.state.value.links)
-    options.state.value.diagrams = withoutDeleted(options.state.value.diagrams)
+    if (options.isCurrent?.() === false) return false
+    const keep = (ids: string[]) => {
+      const confirmed = new Set(ids)
+      return (row: EditorNode | EditorLink | EditorDiagram) =>
+        !row._isDeleted || (!row._isNew && !confirmed.has(row.id))
+    }
+    options.state.value.nodes = options.state.value.nodes.filter(keep(batchRequest.nodes.delete))
+    options.state.value.links = options.state.value.links.filter(keep(batchRequest.links.delete))
+    options.state.value.diagrams = options.state.value.diagrams.filter(
+      keep(batchRequest.diagrams.delete)
+    )
     return true
   } catch (error) {
     options.saveError.value = error instanceof Error ? error.message : t('models.saveFailedGeneric')

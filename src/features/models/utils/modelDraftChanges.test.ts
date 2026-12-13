@@ -3,6 +3,8 @@ import { parseDiagramAttrs, parseLinkAttrs, parseNodeAttrs } from '../modelAttrs
 import type { EditorDiagram, EditorLink, EditorNode } from '../types'
 import type { ModelEditorDraftSnapshot } from '../composables/useModelEditorDraft'
 import {
+  draftDependencies,
+  withSharedDependencies,
   discardDraftChange,
   listModelDraftChanges,
   mergeUnresolvedDraft,
@@ -77,6 +79,21 @@ function editor(overrides: Partial<DraftEditorSlice> = {}): DraftEditorSlice {
 }
 
 describe('listModelDraftChanges', () => {
+  it('restores shared dependencies before edges and excludes unrelated changes', () => {
+    const source = snapshot({
+      nodes: [node({ _isNew: true }), node({ id: 'other', _isNew: true })],
+      links: [link({ _isNew: true })],
+    })
+    const canvas = diagram({ _isDirty: true })
+    canvas.parsedAttrs.instances.edges = [
+      { id: 'e', modelLinkId: 'l-1', sourceInstanceId: 'a', targetInstanceId: 'b' },
+    ]
+    const draft = snapshot({ diagrams: [canvas] })
+    const joined = withSharedDependencies(draft, [source, draft])
+    const items = draftDependencies(joined, listModelDraftChanges(draft, SERVER_MODEL)[0]!)
+    expect(items.map(modelDraftChangeKey)).toEqual(['node:n-1', 'link:l-1', 'diagram:d-1'])
+    expect(draft.nodes).toEqual([])
+  })
   it('lists only flagged entities and a model rename, diagram first among entities', () => {
     const changes = listModelDraftChanges(
       snapshot({

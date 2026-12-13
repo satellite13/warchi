@@ -126,7 +126,11 @@ export function useDiagramScope(options: {
     refreshing.value = null
   }
 
-  const open = async (diagramId: string, externalSignal?: AbortSignal): Promise<void> => {
+  const open = async (
+    diagramId: string,
+    externalSignal?: AbortSignal,
+    refreshSaved = false
+  ): Promise<void> => {
     const previousReady = ready.value
     const previousReadyCurrent =
       previousReady !== null && options.partialStore.store.isRequestCurrent(previousReady.guard)
@@ -167,6 +171,7 @@ export function useDiagramScope(options: {
 
     try {
       const diagram = await ensureDiagramAttrsLoaded(() => options.state.value, diagramId, {
+        refreshSaved,
         expectedModelId: modelId,
         shouldApply: () => isCurrent(session),
         signal: session.controller.signal,
@@ -174,12 +179,19 @@ export function useDiagramScope(options: {
       if (!diagram || !isCurrent(session)) return
       updateProgress(session, 'diagram', 1, 1)
 
+      // A restored draft can reference rows that do not exist on the server yet.
+      const localNodes = new Set(
+        options.state.value.nodes.filter(row => row._isNew).map(row => row.id)
+      )
+      const localLinks = new Set(
+        options.state.value.links.filter(row => row._isNew).map(row => row.id)
+      )
       const nodeIds = uniqueIds(
         diagram.parsedAttrs.instances.nodes.map(instance => instance.modelNodeId)
-      ).filter(modelNodeId => !isDiagramOnlyNodeModelNodeId(modelNodeId))
+      ).filter(id => !localNodes.has(id) && !isDiagramOnlyNodeModelNodeId(id))
       const linkIds = uniqueIds(
         diagram.parsedAttrs.instances.edges.map(instance => instance.modelLinkId)
-      ).filter(modelLinkId => !isDiagramOnlyEdgeModelLinkId(modelLinkId))
+      ).filter(id => !localLinks.has(id) && !isDiagramOnlyEdgeModelLinkId(id))
 
       updateProgress(session, 'nodes', 0, nodeIds.length)
       const nodesResult = await resolveModelNodes(modelId, nodeIds, session.controller.signal)
@@ -278,13 +290,13 @@ export function useDiagramScope(options: {
     }
   }
 
-  const reload = async (signal?: AbortSignal): Promise<void> => {
+  const reload = async (signal?: AbortSignal, refreshSaved = false): Promise<void> => {
     const diagramId = options.selectedDiagramId.value
     if (!diagramId) {
       cancel()
       return
     }
-    await open(diagramId, signal)
+    await open(diagramId, signal, refreshSaved)
   }
 
   if (options.autoOpen) {

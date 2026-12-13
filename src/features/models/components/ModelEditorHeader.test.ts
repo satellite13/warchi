@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mockElementWidth } from '@/test/mockElementWidth'
 import ModelEditorHeader from './ModelEditorHeader.vue'
 
 vi.mock('vue-i18n', () => ({
@@ -487,5 +488,45 @@ describe('ModelEditorHeader validation report button', () => {
     grantState.grants = new Set(['model.validationReport'])
     const wrapper = mountHeader({ modelId: null })
     expect(validationBtn(wrapper)).toBeUndefined()
+  })
+})
+
+describe('ModelEditorHeader compact density', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('hides secondary info labels and left-extra share when shell is compact', async () => {
+    const resize = mockElementWidth()
+    const wrapper = mount(ModelEditorHeader, {
+      props: {
+        hasActiveDiagram: true,
+        diagramName: 'Ctx',
+        diagramVersions: [],
+        selectedDiagramId: 'd1',
+        notationName: 'ArchiMate',
+        notationVersion: '3.1.0',
+        notationOwnerInfo: 'owner@test',
+        canShare: true,
+        showModelWikiButton: true,
+      },
+      global: {
+        stubs: {
+          UiIcon: { template: '<i :data-icon="name" />', props: ['name'] },
+          AppTooltip: { template: '<span><slot /></span>' },
+        },
+      },
+    })
+    resize(wrapper.get('.deh').element, 900)
+    resize(wrapper.get('.icon-toolbar').element, 160)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.model-header__info-label').exists()).toBe(false)
+    expect(wrapper.find('.model-header__info-owner').exists()).toBe(false)
+    const leftShare = wrapper
+      .findAll('button.deh-icon-btn')
+      .find(b => b.find('[data-icon="share"]').exists())
+    expect(leftShare).toBeUndefined()
+    await wrapper.get('button[aria-label="toolbar.moreActions"]').trigger('click')
+    const share = wrapper.findAll('[role="menuitem"]').find(b => b.text().includes('toolbar.shareAccess'))
+    await share!.trigger('click')
+    expect(wrapper.emitted('share')).toEqual([[]])
   })
 })

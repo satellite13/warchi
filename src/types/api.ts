@@ -154,6 +154,8 @@ export interface DiagramUpdateRequest {
 /** GET /diagram-locks; POST …/acquire — всегда 200, при занятости чужим `reason: LOCKED_BY_OTHER` */
 export interface DiagramLockStatusResponse {
   diagramId: string
+  lockEpoch?: string | null
+  liveRevision?: number
   isLocked: boolean
   lockedByUserId?: string | null
   lockedByDisplay?: string | null

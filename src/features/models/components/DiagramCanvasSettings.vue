@@ -11,6 +11,7 @@ const props = withDefaults(
     linkTypes: { value: EdgePathType; label: string; icon: string }[]
     defaultEdgeType: EdgePathType
     disabled?: boolean
+    inMenu?: boolean
   }>(),
   {
     disabled: false,
@@ -57,18 +58,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="diagram-canvas-settings">
-    <AppTooltip :text="t('models.showDiagramSettings')" placement="bottom">
+  <div ref="rootRef" class="diagram-canvas-settings" :class="{ 'diagram-canvas-settings--inline': inMenu }">
+    <AppTooltip :text="inMenu ? '' : t('models.showDiagramSettings')" placement="bottom">
       <button
         type="button"
         class="diagram-canvas-settings__toggle"
         :class="{ 'diagram-canvas-settings__toggle--open': open }"
         :disabled="disabled"
+        :aria-label="t('models.showDiagramSettings')"
+        :role="inMenu ? 'menuitem' : undefined"
         :aria-expanded="open"
         aria-haspopup="true"
         @click="toggle"
       >
         <UiIcon name="tune" />
+        <span v-if="inMenu">{{ t('models.showDiagramSettings') }}</span>
       </button>
     </AppTooltip>
     <div v-if="open" class="diagram-canvas-settings__panel" role="menu">
@@ -231,5 +235,34 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.diagram-canvas-settings--inline {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.diagram-canvas-settings--inline .diagram-canvas-settings__toggle {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--base-text);
+}
+
+.diagram-canvas-settings--inline .diagram-canvas-settings__toggle :deep(.ui-icon) {
+  width: 14px;
+  height: 14px;
+}
+
+.diagram-canvas-settings--inline .diagram-canvas-settings__panel {
+  position: static;
+  transform: none;
+  width: auto;
+  border: none;
+  box-shadow: none;
 }
 </style>

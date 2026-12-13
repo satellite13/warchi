@@ -1,5 +1,30 @@
 import type { DiagramEdgeInstance, DiagramNodeInstance } from '../modelAttrs'
-import type { DiagramInstances, DiagramLiveEnvelope } from './diagramLivePayload'
+import type {
+  DiagramInstances,
+  DiagramLiveEnvelope,
+  LiveScene,
+  LiveFrame,
+} from './diagramLivePayload'
+
+// Multi-part notifications are invalidations: the server has already committed
+// the complete scene, so the receiver never renders a partially delivered patch.
+export function applyLiveFrame(current: LiveScene | null, frame: LiveFrame): LiveScene | null {
+  if (frame.chunkCount !== 1 || frame.chunkIndex !== 0) return null
+  if (frame.kind === 'patch' && !current) return null
+  const base = frame.kind === 'patch' ? current : null
+  function merge<T extends { id: string }>(rows: T[] = [], upserts: T[], removed: string[]) {
+    const map = new Map(rows.map(row => [row.id, row]))
+    for (const id of removed) map.delete(id)
+    for (const row of upserts) map.set(row.id, row)
+    return [...map.values()]
+  }
+  return {
+    nodes: merge(base?.nodes, frame.upsertNodes, frame.removeNodeIds),
+    edges: merge(base?.edges, frame.upsertEdges, frame.removeEdgeIds),
+    modelNodes: merge(base?.modelNodes, frame.upsertModelNodes, frame.removeModelNodeIds),
+    modelLinks: merge(base?.modelLinks, frame.upsertModelLinks, frame.removeModelLinkIds),
+  }
+}
 
 export type LiveSnapshotBuffer = {
   seq: number | null

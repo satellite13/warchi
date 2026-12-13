@@ -39,10 +39,10 @@ function createModel(): ModelData {
   }
 }
 
-function createFacade() {
+function createFacade(canEdit = true, latest = true) {
   const lock = {
     locksList: ref([{ diagramId: 'diagram-1', isLocked: true }]),
-    isLockHeld: ref(true),
+    isLockHeld: ref(canEdit),
     isBlockedByOther: ref(false),
     lockHolderDisplay: ref<string | null>(null),
     remoteDiagramUpdatedAt: ref<string | null>(null),
@@ -101,10 +101,11 @@ function createFacade() {
     modelDirty: ref(false),
     selectedDiagramId: ref('diagram-1'),
     activeDiagramUpdatedAt: ref('2026-01-01T00:00:00.000Z'),
-    isActiveDiagramLatest: ref(true),
-    isDiagramReadOnlyBaseline: ref(false),
-    canEditModel: ref(true),
-    canInspectDiagramJson: ref(true),
+    isActiveDiagramLatest: ref(latest),
+    isDiagramReadOnlyBaseline: ref(!latest),
+    canEditModel: ref(canEdit),
+    canInspectDiagramJson: ref(canEdit),
+    hasUnsavedDiagramChanges: ref(false),
     isSelectedDiagramPersistedOnServer: ref(true),
     currentUserId: ref('user-1'),
     getDiagramRenderer: () => null,
@@ -120,6 +121,14 @@ describe('useModelEditorSync', () => {
     mocks.useDiagramEditLock.mockClear()
     mocks.useDiagramRealtimeCollab.mockClear()
     mocks.useModelLiveSync.mockClear()
+  })
+
+  it('subscribes VIEW without acquiring, except for historical diagrams', () => {
+    const { facade } = createFacade(false)
+    expect(facade.isDiagramReadOnly.value).toBe(true)
+    expect(facade.diagramLockBlockedByOther.value).toBe(true)
+    expect(facade.isDiagramLockHolder.value).toBe(false)
+    expect(createFacade(false, false).facade.diagramLockBlockedByOther.value).toBe(false)
   })
 
   it('wires lock, collab and live sync with shared derived state', () => {

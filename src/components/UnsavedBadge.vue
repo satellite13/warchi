@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n"
 const props = defineProps<{
   /** Tooltip key: 'toolbar.unsavedChangesHint' in headers, 'types.unsavedChangesHint' in type form */
   tooltipKey?: string
+  compact?: boolean
 }>()
 
 const { t } = useI18n()
@@ -16,9 +17,15 @@ const tooltipText = computed(() =>
 
 <template>
   <AppTooltip :text="tooltipText" placement="bottom">
-    <span class="unsaved-badge" role="status" aria-live="polite">
+    <span
+      class="unsaved-badge"
+      :class="{ 'unsaved-badge--compact': compact }"
+      role="status"
+      aria-live="polite"
+      :aria-label="t('types.notSaved')"
+    >
       <UiIcon name="edit" class="unsaved-badge__icon" />
-      <span class="unsaved-badge__text">{{ t("types.notSaved") }}</span>
+      <span v-if="!compact" class="unsaved-badge__text">{{ t("types.notSaved") }}</span>
     </span>
   </AppTooltip>
 </template>
@@ -36,6 +43,10 @@ const tooltipText = computed(() =>
   border-radius: 8px;
   padding: 5px 10px;
   white-space: nowrap;
+}
+
+.unsaved-badge--compact {
+  padding: 4px;
 }
 
 .unsaved-badge__icon {

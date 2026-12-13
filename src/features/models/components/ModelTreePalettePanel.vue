@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useVirtualizer } from "@tanstack/vue-virtual"
+import { ownsEditorLease } from "@/api/editorSession"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue"
 import { useI18n } from "vue-i18n"
 import { DEFAULT_ENTITY_ICONS } from "@/config/iconOptions"
@@ -126,7 +127,7 @@ function diagramLockFor(id: string): DiagramLockStatusResponse | null {
 }
 
 function diagramLockBadgeTitle(lock: DiagramLockStatusResponse): string {
-  const mine = props.currentUserId && lock.lockedByUserId === props.currentUserId
+  const mine = isDiagramLockedByCurrentUser(lock.diagramId)
   if (mine) return t("models.diagramLockBadgeYou")
   return t("models.diagramLockBadgeOther", { name: lock.lockedByDisplay || "—" })
 }
@@ -134,7 +135,8 @@ function diagramLockBadgeTitle(lock: DiagramLockStatusResponse): string {
 function isDiagramLockedByCurrentUser(diagramId: string): boolean {
   const lock = diagramLockFor(diagramId)
   if (!lock || !props.currentUserId) return false
-  return lock.lockedByUserId === props.currentUserId
+  return lock.lockedByUserId === props.currentUserId &&
+    (!lock.lockEpoch || ownsEditorLease(diagramId, lock.lockEpoch))
 }
 
 const { isFavorite, toggleFavorite } = useFavorites()

@@ -333,6 +333,25 @@ describe('useModelBatchSave', () => {
     expect(apiPost).toHaveBeenCalledWith('/models/model%2Fwith%20space/batch-save', request)
   })
 
+  it('keeps edits to a submitted row while assigning its permanent id', () => {
+    const node = createNode({ id: 'temp', _isNew: true })
+    const request = buildBatchSaveRequest([node], [], [])
+    node.name = 'Changed after submit'
+    applyBatchRemapping(
+      { nodeIdMap: { temp: 'real' }, linkIdMap: {}, diagramIdMap: {} },
+      [node],
+      [],
+      [],
+      request
+    )
+    expect(node).toMatchObject({
+      id: 'real',
+      name: 'Changed after submit',
+      _isDirty: true,
+      _isNew: false,
+    })
+  })
+
   it('remaps temporary node, link and diagram ids after successful batch save', () => {
     const nodes = [createNode({ id: 'tmp-node', _isNew: true, _isDirty: true })]
     const links = [

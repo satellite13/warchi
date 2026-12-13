@@ -1,4 +1,5 @@
 import { buildApiUrl } from './config'
+import { editorHeaders } from './editorSession'
 import { normalizeUser } from '../utils/userRole'
 import type { User } from '../types/entities'
 import {
@@ -223,8 +224,14 @@ export async function apiFetch<T>(
 ): Promise<ApiResult<T>> {
   const url = buildApiUrl(path)
   const method = options.method ?? 'GET'
+  // Collaboration has its own retries and status. A full live cache isn't an API outage.
+  const auxiliary =
+    /^\/(?:diagram-locks\/[^/]+\/(?:live|spectate|pointer)|models\/[^/]+\/my-draft)(?:[/?]|$)/.test(
+      path
+    )
   const headers = {
     Accept: 'application/json',
+    ...editorHeaders(path),
     ...options.headers,
   } as Record<string, string>
 
@@ -257,14 +264,17 @@ export async function apiFetch<T>(
       if (response.status === 401 && canRetryAfterRefresh && !isPublicAuthPath(path)) {
         const refreshed = await refreshAccessToken()
         if (refreshed) {
-          return apiFetch<T>(path, options, false)
+          // Never retry an old write with a newly acquired lock generation.
+          const retryHeaders = { ...headers }
+          delete retryHeaders[CSRF_HEADER_NAME]
+          return apiFetch<T>(path, { ...options, headers: retryHeaders }, false, rawText)
         }
       }
 
       const rawMessage = extractErrorMessage(response.status, text)
       const normalizedMessage = normalizeApiErrorMessage(response.status, path, rawMessage)
       const outageKind = resolveOutageKind(response.status, normalizedMessage)
-      if (outageKind) {
+      if (outageKind && !auxiliary) {
         reportAvailabilityOutage(outageKind, normalizedMessage)
       }
       let errorDetails: unknown
@@ -299,7 +309,7 @@ export async function apiFetch<T>(
       }
     }
     const fallbackMessage = error instanceof Error ? error.message : 'Ошибка подключения'
-    reportAvailabilityOutage('backend_unavailable', fallbackMessage)
+    if (!auxiliary) reportAvailabilityOutage('backend_unavailable', fallbackMessage)
     return {
       success: false,
       error: createApiError(0, fallbackMessage),

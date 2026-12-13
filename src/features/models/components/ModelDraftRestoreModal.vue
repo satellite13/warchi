@@ -23,9 +23,7 @@ const title = computed(() =>
   props.changes.length > 1 ? t('models.draftTitleMany') : t('models.draftTitle')
 )
 
-const savedAtLabel = computed(() =>
-  formatDate(new Date(props.savedAt).toISOString(), locale.value)
-)
+const savedAtLabel = computed(() => formatDate(new Date(props.savedAt).toISOString(), locale.value))
 
 function kindLabel(change: ModelDraftChange): string {
   if (change.kind === 'model') return t('models.draftKindModel')
@@ -48,11 +46,34 @@ function statusLabel(change: ModelDraftChange): string {
         {{ t('models.draftSummary', { name: modelName, time: savedAtLabel }) }}
       </p>
       <ul class="draft-restore__list" :aria-label="t('models.draftListLabel')">
-        <li v-for="change in changes" :key="modelDraftChangeKey(change)" class="draft-restore__item">
+        <li
+          v-for="change in changes"
+          :key="`${modelDraftChangeKey(change)}:${change.variant}`"
+          class="draft-restore__item"
+        >
           <div class="draft-restore__identity">
             <span class="draft-restore__kind">{{ kindLabel(change) }}</span>
             <span class="draft-restore__name">{{ change.name }}</span>
             <span class="draft-restore__status">{{ statusLabel(change) }}</span>
+            <small v-if="change.source">
+              {{ t(`models.draftSync.${change.source}Copy`) }}
+              <template v-if="change.staleBase"> · {{ t('models.draftSync.staleBase') }}</template>
+              <template v-if="change.conflict && change.savedAt">
+                · {{ formatDate(new Date(change.savedAt).toISOString(), locale) }}
+                <template v-if="change.instanceCount != null">
+                  · {{ t('models.draftSync.blocks', { count: change.instanceCount }) }}
+                </template>
+              </template>
+            </small>
+            <strong v-if="change.checking">{{ t('models.draftSync.checking') }}</strong>
+            <strong v-else-if="change.locked">{{ t('models.draftSync.locked') }}</strong>
+            <strong v-else-if="change.dependsOnChoice">{{
+              t('models.draftSync.chooseDependency')
+            }}</strong>
+            <strong v-else-if="change.modelConflict">{{
+              t('models.draftSync.modelConflict')
+            }}</strong>
+            <strong v-else-if="change.conflict">{{ t('models.draftSync.divergent') }}</strong>
           </div>
           <div class="draft-restore__actions">
             <button
@@ -62,7 +83,12 @@ function statusLabel(change: ModelDraftChange): string {
             >
               {{ t('models.draftUseServer') }}
             </button>
-            <button type="button" class="btn btn--primary btn--sm" @click="emit('restore', change)">
+            <button
+              type="button"
+              :disabled="change.checking || change.locked || change.dependsOnChoice"
+              class="btn btn--primary btn--sm"
+              @click="emit('restore', change)"
+            >
               {{ t('models.draftRestore') }}
             </button>
           </div>

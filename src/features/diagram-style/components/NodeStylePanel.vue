@@ -630,6 +630,10 @@ watch(() => props.currentDiagramStyle?.labelTemplate, (val) => {
     labelTemplate.value = val ?? "";
   }
 });
+watch(() => props.currentDiagramStyle?.tooltipTemplate, (val) => {
+  if (elementType.value !== "node") return;
+  tooltipTemplate.value = val ?? "";
+});
 watch(() => props.currentDiagramStyle?.showLabel, (val) => {
   showLabel.value = val !== false;
 });

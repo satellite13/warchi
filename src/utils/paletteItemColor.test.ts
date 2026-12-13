@@ -32,9 +32,15 @@ describe('resolvePaletteItemColor', () => {
     expect(resolvePaletteItemColor({ diagramStyle: { fillColor: '#00B0FF' } })).toBe('#00B0FF')
   })
 
-  it('falls back to a non-blank style fill when paletteColor is blank (hub)', () => {
+  it('keeps an explicit white paletteColor ahead of the figure fill', () => {
     expect(
       resolvePaletteItemColor({ paletteColor: '#ffffff', diagramStyle: { fillColor: '#E8F5E9' } })
+    ).toBe('#ffffff')
+  })
+
+  it('falls back to a non-blank style fill when paletteColor is empty', () => {
+    expect(
+      resolvePaletteItemColor({ paletteColor: '  ', diagramStyle: { fillColor: '#E8F5E9' } })
     ).toBe('#E8F5E9')
   })
 

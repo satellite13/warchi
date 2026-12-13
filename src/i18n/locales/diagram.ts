@@ -44,6 +44,9 @@ export const diagramMessages = {
       paletteIconHint:
         'Если задана, в палитре показывается она, а не иконка фигуры. Пусто — как на фигуре.',
       paletteColor: 'Цвет кнопки в палитре',
+      paletteColorEmpty: 'Не задан',
+      paletteColorHint:
+        'Красит кнопку в палитре. Пусто — берётся заливка фигуры; белая заливка оставляет цвет акцента.',
       tags: 'Теги',
       compositeLabel: 'Составная метка',
       resultLabel: 'Результат',
@@ -376,6 +379,9 @@ export const diagramMessages = {
       paletteIconHint:
         'When set, the palette uses this icon instead of the figure icon. Empty — same as the figure.',
       paletteColor: 'Palette button color',
+      paletteColorEmpty: 'Not set',
+      paletteColorHint:
+        'Colors the palette button. Empty uses the figure fill; a white fill keeps the accent color.',
       tags: 'Tags',
       compositeLabel: 'Composite label',
       resultLabel: 'Result',

@@ -32,16 +32,17 @@ export function isBlankPaletteColor(value: string | undefined | null): boolean {
 }
 
 /**
- * Representative palette colour for a notation component:
- * the explicit `paletteColor` override, or the diagram style fill when it is
- * not blank. A white fill stays on the accent fallback.
+ * Representative palette colour for a notation component.
+ * A non-empty `paletteColor` wins as typed, including white.
+ * Otherwise the diagram style fill is used when it is not blank.
+ * A white figure fill stays on the accent fallback.
  * Undefined — caller applies its own fallback (e.g. the accent colour).
  */
 export function resolvePaletteItemColor(
   attrs: PaletteIconAttrs | null | undefined
 ): string | undefined {
   const explicit = attrs?.paletteColor?.trim()
-  if (explicit && !isBlankPaletteColor(explicit)) return explicit
+  if (explicit) return explicit
   const fill = attrs?.diagramStyle?.fillColor?.trim()
   if (fill && !isBlankPaletteColor(fill)) return fill
   return undefined

@@ -79,12 +79,12 @@ onBeforeUnmount(() => {
         type="button"
         class="diagram-canvas-settings__item"
         :class="{ 'diagram-canvas-settings__item--active': button.active }"
-        :title="button.title"
+        :title="button.tooltip ?? button.title"
         :disabled="button.disabled"
         @click="emit('action', button.event)"
       >
         <UiIcon :name="button.icon" />
-        <span>{{ button.title }}</span>
+        <span>{{ button.label ?? button.title }}</span>
       </button>
       <div class="diagram-canvas-settings__row">
         <span class="diagram-canvas-settings__label">{{ t('models.defaultLinkType') }}</span>

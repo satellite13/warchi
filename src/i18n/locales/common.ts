@@ -103,6 +103,7 @@ export const commonMessages = {
       scrollRight: 'Прокрутить вправо',
       lockLinkAnchors: 'Закрепить точки связей',
       outline: 'Связь по контуру. Протянуть: ручка «+» на ноде или Shift + перетаскивание',
+      outlineShort: 'Связь по контуру',
       edgeEditPointsShort: 'Точки редактирования связей',
       edgeEditPoints:
         'Точки редактирования связей. Выбранная связь: точки перелома на каждой линии',
@@ -289,6 +290,7 @@ export const commonMessages = {
       scrollRight: 'Scroll right',
       lockLinkAnchors: 'Lock link anchors',
       outline: 'Link by contour. Drag the + handle on a node, or Shift+drag',
+      outlineShort: 'Link by contour',
       edgeEditPointsShort: 'Edge edit points',
       edgeEditPoints: 'Edge edit points. Selected link: bend points on every line',
       floatingStyle: 'Quick panel',

@@ -146,7 +146,9 @@ Or hold `Shift` and drag from the element body — Shift is not needed when drag
 
 ### Quick style panel
 
-Clicking a single shape or link opens a compact style panel next to the element: shape, component, color, and line type. The **Quick panel** toolbar button turns it on and off. Expand opens the full style tab on the right. Numbers and the label template stay in the right panel.
+Clicking a single shape or link opens a compact style panel next to the element: shape, component, color, and line type. The **Quick panel** toolbar button turns it on and off; if a shape or link is already selected, the panel appears at once. Expand opens the full style tab on the right. Numbers and the label template stay in the right panel.
+
+The panel stays closed for a composite shape, a diagram-only link with no relation, a multi-selection, read-only view, and navigation mode.
 
 ### Node and link labels (composite template)
 

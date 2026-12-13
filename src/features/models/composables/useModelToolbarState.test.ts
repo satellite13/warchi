@@ -117,6 +117,24 @@ describe('useModelToolbarState', () => {
       expect(buttons[0]).toHaveProperty('active')
     })
 
+    it('keeps settings labels short and puts the long text in the tooltip', () => {
+      const state = createState()
+      const outline = state.canvasToggleButtons.value.find(button => button.event === 'toggle-outline')
+      const points = state.canvasToggleButtons.value.find(
+        button => button.event === 'toggle-edge-edit-points'
+      )
+      const floating = state.canvasToggleButtons.value.find(
+        button => button.event === 'toggle-floating-style'
+      )
+
+      expect(outline?.label).toBe('toolbar.outlineShort')
+      expect(outline?.tooltip).toBe('toolbar.outline')
+      expect(points?.label).toBe('toolbar.edgeEditPointsShort')
+      expect(points?.tooltip).toBe('toolbar.edgeEditPoints')
+      expect(floating?.label).toBe('toolbar.floatingStyle')
+      expect(floating?.tooltip).toBe('toolbar.floatingStyleHint')
+    })
+
     it('disables buttons when no active diagram', () => {
       const userId = ref<string | null>('test-user')
       const hasActiveDiagram = ref(false)

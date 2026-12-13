@@ -476,6 +476,7 @@ onBeforeUnmount(() => {
             @update:model-value="handlePaletteMaterialIconChange"
           />
         </div>
+        <span class="properties-panel__palette-group-hint">{{ t('diagram.paletteIconHint') }}</span>
         <div class="properties-panel__palette-color-row">
           <label class="properties-panel__palette-color-label" for="palette-color-input">
             {{ t('diagram.paletteColor') }}
@@ -484,9 +485,19 @@ onBeforeUnmount(() => {
             id="palette-color-input"
             type="color"
             class="properties-panel__palette-color-input"
+            :class="{ 'properties-panel__palette-color-input--empty': !selectedItem?.parsedAttrs.paletteColor }"
             :value="resolvePaletteColorDraft(selectedItem?.parsedAttrs.paletteColor)"
+            :aria-label="
+              selectedItem?.parsedAttrs.paletteColor
+                ? t('diagram.paletteColor')
+                : t('diagram.paletteColorEmpty')
+            "
             @input="handlePaletteColorChange(($event.target as HTMLInputElement).value)"
           />
+          <span
+            v-if="!selectedItem?.parsedAttrs.paletteColor"
+            class="properties-panel__palette-color-empty"
+          >{{ t('diagram.paletteColorEmpty') }}</span>
           <button
             v-if="selectedItem?.parsedAttrs.paletteColor"
             type="button"
@@ -497,7 +508,7 @@ onBeforeUnmount(() => {
             <UiIcon name="close" />
           </button>
         </div>
-        <span class="properties-panel__palette-group-hint">{{ t('diagram.paletteIconHint') }}</span>
+        <span class="properties-panel__palette-group-hint">{{ t('diagram.paletteColorHint') }}</span>
       </CollapsibleSection>
 
       <CollapsibleSection
@@ -804,6 +815,15 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: var(--surface);
   cursor: pointer;
+}
+
+.properties-panel__palette-color-input--empty {
+  opacity: 0.35;
+}
+
+.properties-panel__palette-color-empty {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .properties-panel__palette-color-reset {

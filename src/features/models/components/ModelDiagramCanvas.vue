@@ -425,6 +425,27 @@ function closeFloatingStylePanel(): void {
   floatingStylePanel.value = null
 }
 
+/** Papirus ids of the current single selection, so the toolbar can reopen without a new click. */
+function currentFloatingSelectionIds(): string[] {
+  const instanceIds = props.selectedInstanceIds ?? []
+  if (instanceIds.length > 0) return instanceIds.map(id => `instance-${id}`)
+  if (props.selectedEdgeInstanceId) return [`edge-${props.selectedEdgeInstanceId}`]
+
+  const diagram = props.activeDiagram
+  if (props.selectedModelNodeIds.length > 0 && diagram) {
+    const wanted = new Set(props.selectedModelNodeIds)
+    return diagram.parsedAttrs.instances.nodes
+      .filter(node => wanted.has(node.modelNodeId))
+      .map(node => `instance-${node.id}`)
+  }
+  if (props.selectedModelLinkId && diagram) {
+    return diagram.parsedAttrs.instances.edges
+      .filter(edge => edge.modelLinkId === props.selectedModelLinkId)
+      .map(edge => `edge-${edge.id}`)
+  }
+  return []
+}
+
 function updateFloatingStylePanel(
   elementIds: string[],
   clientPoint?: { x: number; y: number } | null
@@ -523,13 +544,19 @@ watch(
     props.navigationOnlyMode,
     props.floatingStyleEnabled,
   ],
-  () => {
-    const target = floatingStylePanel.value
-    if (!target) return
-    if (props.readOnly || props.navigationOnlyMode || props.floatingStyleEnabled === false) {
+  (next, prev) => {
+    const enabled = next[6] !== false
+    const wasEnabled = prev ? prev[6] !== false : enabled
+    if (props.readOnly || props.navigationOnlyMode || !enabled) {
       closeFloatingStylePanel()
       return
     }
+    if (!wasEnabled) {
+      updateFloatingStylePanel(currentFloatingSelectionIds())
+      return
+    }
+    const target = floatingStylePanel.value
+    if (!target) return
     const matchesSingleSelection =
       target.kind === 'node'
         ? (props.selectedInstanceIds?.length === 1 &&

@@ -15,6 +15,10 @@ export interface ToolbarButton {
   icon: string;
   event: string;
   title?: string;
+  /** Короткая подпись в меню настроек. Без неё меню показывает title. */
+  label?: string;
+  /** Полное описание в подсказке пункта меню. Без него подсказка — title. */
+  tooltip?: string;
   disabled?: boolean;
   badge?: boolean;
   active?: boolean;

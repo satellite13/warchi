@@ -10,6 +10,8 @@ A diagram is a graphical representation of an architectural model. Each model ca
 2. Enter the name and select the notation
 3. Version is selected automatically — if a diagram with this name already exists, the minor version is incremented
 
+A name may be up to **1024** characters. You can pick a **diagram type** at once (the type catalog lives in the type editor). A type sets required properties and can limit which nodes and links are allowed on the canvas. Two diagrams of the same type in one model cannot share the values the type marks as unique.
+
 ### Switching Between Diagrams
 
 Click the desired diagram in the model tree. If there are unsaved changes, the system will prompt:

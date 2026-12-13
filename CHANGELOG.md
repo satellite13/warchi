@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Share a model with a role, not only with a user. A role grant is not a public share.
+- Diagram types: required properties, allowed nodes and links, and unique values inside one model.
+- Administrators can pin up to three model groups to the top of the catalog.
+- Deleted diagrams can be restored from Administration → Deleted. Purge waits while comments, favorites, or public preview links remain.
+- Administration → Audit lists entity changes for five days and can search by a partial email.
+
+### Changed
+
+- Model, diagram, node, and link names may be up to 1024 characters.
+- The validation report includes diagram integrity and opens the canvas with markers.
+
 ## [0.26.8] - 2026-11-24
 
 ### Changed

@@ -4,7 +4,9 @@ Models are the core entities in wArchi. Each model represents an architectural d
 
 ## Model List
 
-The **Models** page displays a list of all created models. Models are grouped by name — each group can contain multiple versions.
+The **Models** page displays a list of all created models. Models are grouped by name — each group can contain multiple versions. A name may be up to **1024** characters.
+
+**Favorites only** keeps models you marked. An administrator can pin up to **three** groups to the top of the list (**Pin to the top**); the card shows **Pinned**. Pins are shared by the whole instance and are not personal favorites.
 
 ### Creating a Model
 
@@ -24,6 +26,8 @@ The model owner can grant access to other users via the **Share** button:
 
 - **VIEW** — user can view the model and diagrams;
 - **EDIT** — user can edit the model and its diagrams.
+
+The grantee is a specific user, everyone, or a **role** (`architect`, `editor`, `reader`, `viewer`). A role grant is visible to whoever currently has that role. Sharing with everyone and sharing with a role are different grants: a role does not make the model public.
 
 The model card displays the current access level.
 
@@ -206,6 +210,8 @@ Expand a member to see diagrams that contain it. A chip opens that diagram and f
 
 A radio button in the group chooses the copy that **will remain**. **“Merge into remaining”** on another row opens the wizard for that pair: the properties step compares values on the kept and removed copies (which value to keep), then which unique links to transfer (nodes only), then confirm. The merge is atomic on the server. If both links already sat on the same diagram, one arrow remains. Documentation of the dropped instance is not moved in v1. On conflict (the pair changed), refresh the report — the wizard does not retry the request.
 
+The same report has **Diagram integrity**: a link opens the diagram with markers on the canvas, and the problem can be fixed there.
+
 Diagram scripts in the editor are a separate tool: they see the open canvas only, not the whole model tree.
 
 ### Open Exchange (XML) import
@@ -271,4 +277,4 @@ The model editor uses live sync for shared models:
 
 ## Deleting a Model
 
-To delete a model, use the delete button in the model list. This is a **soft delete**: the model leaves the catalog and remains until an administrator runs **permanent delete** under [Administration → Deleted](/docs/admin). There is no restore-from-trash action in the UI.
+To delete a model, use the delete button in the model list. This is a **soft delete**: the model leaves the catalog and stays under [Administration → Deleted](/docs/admin) until permanent delete. A model cannot be restored from the trash. An administrator can restore a deleted **diagram** — see [Administration](/docs/admin).

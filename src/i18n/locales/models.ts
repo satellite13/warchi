@@ -231,7 +231,7 @@ export const modelsMessages = {
         'Диаграммная связь пропущена: не найдена связь модели',
       oefImportWarningDiagramConnectionMissingNodeInstance:
         'Диаграммная связь пропущена: не найдены инстансы нод',
-      oefImportWarningNameTruncated: 'Имя обрезано до 255 символов (лимит API)',
+      oefImportWarningNameTruncated: 'Имя обрезано до 1024 символов (лимит API)',
       oefImportWarningNameDeduplicated: 'Дублирующееся имя диаграммы сделано уникальным',
       oefImportWarningRelationsBranchSkipped: 'Пропущена ветка Relations из organizations',
       oefImportWarningDirectoryTypeMissing: 'Нет типа Directory — папки не созданы',
@@ -1112,7 +1112,7 @@ export const modelsMessages = {
         'Diagram connection skipped: model link is missing',
       oefImportWarningDiagramConnectionMissingNodeInstance:
         'Diagram connection skipped: source/target node instance is missing',
-      oefImportWarningNameTruncated: 'Name truncated to 255 characters (API limit)',
+      oefImportWarningNameTruncated: 'Name truncated to 1024 characters (API limit)',
       oefImportWarningNameDeduplicated: 'Duplicate diagram name made unique',
       oefImportWarningRelationsBranchSkipped: 'Skipped Relations organization branch',
       oefImportWarningDirectoryTypeMissing: 'Directory type missing — folders were not created',

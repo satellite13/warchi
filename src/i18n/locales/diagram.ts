@@ -162,6 +162,9 @@ export const diagramMessages = {
       labelOverflowHide: 'Скрыть текст (тултип при наведении)',
       labelTextPlaceholder: 'Текст метки...',
       template: 'Шаблон',
+      tooltipTemplate: 'Шаблон тултипа',
+      tooltipTemplateHint:
+        'Текст при наведении (можно больше, чем метка). Пусто — используется метка.',
       color: 'Цвет',
       size: 'Размер',
       inset: 'Отступ',
@@ -490,6 +493,9 @@ export const diagramMessages = {
       labelOverflowHide: 'Hide text (tooltip on hover)',
       labelTextPlaceholder: 'Label text...',
       template: 'Template',
+      tooltipTemplate: 'Tooltip template',
+      tooltipTemplateHint:
+        'Hover text (can be longer than the label). Empty — the label text is used.',
       color: 'Color',
       size: 'Size',
       inset: 'Inset',

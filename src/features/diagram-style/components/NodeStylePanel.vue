@@ -1114,6 +1114,12 @@ function handleLabelTemplateChange(value: string) {
   emitNodeStyle();
 }
 
+function handleTooltipTemplateChange(value: string) {
+  tooltipTemplate.value = value;
+  resetComponentPreset();
+  emitNodeStyle();
+}
+
 function handleLabelColorChange(value: string) {
   labelColor.value = value;
   resetComponentPreset();
@@ -2003,6 +2009,16 @@ function handleEdgeEndMarkerFillOpacityChange(value: string) {
                     @input="handleLabelTemplateChange(($event.target as HTMLInputElement).value)"
                   >
                   <p class="sp-field__hint sp-field__hint--small">{{ t('diagram.compositeLabelSyntax') }}</p>
+                </div>
+                <div class="sp-field">
+                  <span class="sp-field__label">{{ t("nodeStyle.tooltipTemplate") }}</span>
+                  <input
+                    class="form-input form-input--sm"
+                    :value="tooltipTemplate"
+                    :placeholder="t('diagram.compositeLabelPlaceholder')"
+                    @input="handleTooltipTemplateChange(($event.target as HTMLInputElement).value)"
+                  >
+                  <p class="sp-field__hint sp-field__hint--small">{{ t('nodeStyle.tooltipTemplateHint') }}</p>
                 </div>
                 <LabeledFieldRow :label="t('nodeStyle.color')">
                   <ColorWithAlphaField

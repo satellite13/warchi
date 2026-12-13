@@ -2,8 +2,10 @@ import type { CompositeSerializedCComponent } from '@/domain/attrs/notationAttrs
 import { resolveCompositeBoundIconName } from '@/features/diagram-style/utils/compositeBindings'
 
 export type PaletteIconAttrs = {
+  paletteColor?: string
   diagramStyle?: {
     iconName?: string
+    fillColor?: string
     compositeContent?: CompositeSerializedCComponent
   }
   paletteMaterialIcon?: string

@@ -16,7 +16,7 @@ const props = defineProps<{
   }[]
   isLoadingUsages: boolean
   isNewType: boolean
-  typeKind: 'node' | 'link'
+  typeKind: 'node' | 'link' | 'diagram'
 }>()
 
 const showAttrs = ref(false)

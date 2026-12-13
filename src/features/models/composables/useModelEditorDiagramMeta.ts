@@ -1,6 +1,6 @@
 import { computed, type ComputedRef, type Ref } from 'vue'
 import type { CustomProperty } from '@/domain/attrs/notationAttrs'
-import type { EditorDiagram, EditorNode, EditorLink, ModelEditorState } from '../types'
+import type { EditorDiagram, ModelEditorState } from '../types'
 import { diagramTypeBadgeLabel, typePropertiesForType } from '../utils/diagramTypes'
 import {
   diagramTypesForNotation,

@@ -140,7 +140,6 @@ import {
   integrityRepairKind,
   type IntegrityRepairKind,
 } from '@/features/models-validation/diagramIntegrityCopy'
-import type { DiagramAttrs } from './modelAttrs'
 import { createDiagramHistoryBatcher } from './composables/useDiagramHistoryBatcher'
 import { appendDiagramCaption } from '@/utils/diagramSvgCaption'
 import ValidationScriptsRunModal from '@/features/validation-scripts/components/ValidationScriptsRunModal.vue'

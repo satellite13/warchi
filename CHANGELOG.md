@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.26.10] - 2026-12-14
+
+### Fixed
+
+- The quick style panel opens for composite figures; the shape switcher stays hidden so the composite form is not replaced from the floating bar.
+- Pasting a sticky note offsets it farther so the copy does not fully cover the original.
+
+### Changed
+
+- The app uses papirus 0.9.27: the outline connect "+" no longer appears on a buried border under an overlapping peer, and still appears for a node on a much larger framing container.
+
 ## [0.26.9] - 2026-12-13
 
 ### Added

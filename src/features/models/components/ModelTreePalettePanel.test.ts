@@ -63,17 +63,18 @@ function mockTreeViewport(wrapper: VueWrapper, height = 480, width = 320): void 
   Object.defineProperty(tree, 'offsetWidth', { configurable: true, get: () => width })
   Object.defineProperty(tree, 'scrollHeight', {
     configurable: true,
-    get: () =>
-      Math.max(
-        height,
-        Number.parseInt(
-          wrapper
-            .find('.tree__virtual')
-            .attributes('style')
-            ?.match(/height:\s*(\d+)/)?.[1] ?? '0',
-          10
-        ) || height
-      ),
+    get: () => {
+      // Virtualizer may read scrollHeight before `.tree__virtual` mounts (and again
+      // on scroll). Empty VTU wrappers throw on `.attributes()`, so guard exists().
+      const virtual = wrapper.find('.tree__virtual')
+      const fromStyle = virtual.exists()
+        ? Number.parseInt(
+            virtual.attributes('style')?.match(/height:\s*(\d+)/)?.[1] ?? '0',
+            10
+          )
+        : 0
+      return Math.max(height, fromStyle || height)
+    },
   })
   Object.defineProperty(tree, 'scrollTop', {
     configurable: true,

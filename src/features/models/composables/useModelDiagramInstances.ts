@@ -12,7 +12,8 @@ import {
   DIAGRAM_NOTE_NODE_PREFIX,
 } from '../utils/diagramOnlyInstances'
 
-const NOTE_PASTE_STEP = 24
+/** Diagonal shift so a pasted sticky note (~240×160) stays readable without full overlap. */
+const NOTE_PASTE_STEP = 48
 
 type DiagramHistoryCommand = {
   execute: () => void

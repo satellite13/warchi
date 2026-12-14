@@ -16,17 +16,15 @@ export type FloatingStylePanelTarget = {
 
 /**
  * Resolve the floating style toolbar target from papirus selection ids.
- * The toolbar opens for exactly one selected element — a node instance or a
- * line. Multi-selections, invisible edge anchors, composite figures (dedicated
- * composite editor) and diagram-only edges (no relation to style/restore)
- * fall back to the existing right-panel editors.
+ * The toolbar opens for exactly one selected element — a node instance (including
+ * composites) or a line. Multi-selections, invisible edge anchors, and
+ * diagram-only edges (no relation to style/restore) fall back to the existing
+ * right-panel editors.
  */
 export function resolveFloatingStylePanelTarget(input: {
   elementIds: readonly string[]
   nodeInstances: readonly DiagramNodeInstance[]
   edgeInstances: readonly DiagramEdgeInstance[]
-  /** Effective-style predicate: composites are edited in the dedicated composite panel. */
-  isCompositeInstance: (instance: DiagramNodeInstance) => boolean
 }): FloatingStylePanelTarget | null {
   if (input.elementIds.length !== 1) return null
   const papElementId = input.elementIds[0]!
@@ -34,7 +32,7 @@ export function resolveFloatingStylePanelTarget(input: {
   if (papElementId.startsWith('instance-')) {
     const instanceId = papElementId.slice('instance-'.length)
     const instance = input.nodeInstances.find(item => item.id === instanceId)
-    if (!instance || isEdgeAnchorInstance(instance) || input.isCompositeInstance(instance)) {
+    if (!instance || isEdgeAnchorInstance(instance)) {
       return null
     }
     return {

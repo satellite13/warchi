@@ -22,15 +22,12 @@ function makeEdge(overrides: Partial<DiagramEdgeInstance> = {}): DiagramEdgeInst
   } as DiagramEdgeInstance
 }
 
-const isComposite = (instance: DiagramNodeInstance) => instance.attrs?.isComposite === true
-
 describe('resolveFloatingStylePanelTarget', () => {
   it('opens for a single clicked node instance', () => {
     const target = resolveFloatingStylePanelTarget({
       elementIds: ['instance-inst-1'],
       nodeInstances: [makeNode()],
       edgeInstances: [],
-      isCompositeInstance: isComposite,
     })
     expect(target).toEqual({
       kind: 'node',
@@ -46,7 +43,6 @@ describe('resolveFloatingStylePanelTarget', () => {
       elementIds: ['edge-edge-1'],
       nodeInstances: [],
       edgeInstances: [makeEdge()],
-      isCompositeInstance: isComposite,
     })
     expect(target).toEqual({
       kind: 'edge',
@@ -64,7 +60,6 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: ['instance-inst-1', 'instance-inst-2'],
         nodeInstances,
         edgeInstances: [],
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
     expect(
@@ -72,7 +67,6 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: [],
         nodeInstances,
         edgeInstances: [],
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
   })
@@ -83,7 +77,6 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: ['instance-missing'],
         nodeInstances: [makeNode()],
         edgeInstances: [makeEdge()],
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
     expect(
@@ -91,32 +84,34 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: ['edge-missing'],
         nodeInstances: [makeNode()],
         edgeInstances: [makeEdge()],
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
   })
 
-  it('ignores edge anchors and composite figures', () => {
-    const nodeInstances = [
-      makeNode({ id: 'anchor-1', attrs: { isEdgeAnchor: true } }),
-      makeNode({ id: 'comp-1', attrs: { isComposite: true } }),
-    ]
+  it('ignores edge anchors', () => {
     expect(
       resolveFloatingStylePanelTarget({
         elementIds: ['instance-anchor-1'],
-        nodeInstances,
+        nodeInstances: [makeNode({ id: 'anchor-1', attrs: { isEdgeAnchor: true } })],
         edgeInstances: [],
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
+  })
+
+  it('opens for a composite figure', () => {
     expect(
       resolveFloatingStylePanelTarget({
         elementIds: ['instance-comp-1'],
-        nodeInstances,
+        nodeInstances: [makeNode({ id: 'comp-1', attrs: { isComposite: true } })],
         edgeInstances: [],
-        isCompositeInstance: isComposite,
       })
-    ).toBeNull()
+    ).toEqual({
+      kind: 'node',
+      papElementId: 'instance-comp-1',
+      instanceId: 'comp-1',
+      modelEntityId: 'node-1',
+      clickPoint: null,
+    })
   })
 
   it('ignores diagram-only lines and lines without a model link', () => {
@@ -129,7 +124,6 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: ['edge-diagram-only'],
         nodeInstances: [],
         edgeInstances,
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
     expect(
@@ -137,7 +131,6 @@ describe('resolveFloatingStylePanelTarget', () => {
         elementIds: ['edge-no-link'],
         nodeInstances: [],
         edgeInstances,
-        isCompositeInstance: isComposite,
       })
     ).toBeNull()
   })

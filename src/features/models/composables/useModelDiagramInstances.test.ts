@@ -382,7 +382,7 @@ describe('useModelDiagramInstances', () => {
     expect(instances.pasteCopiedNotes()).toBe(true)
 
     const pasted = diagram.value.parsedAttrs.instances.nodes[1]!
-    expect(pasted).toMatchObject({ x: 34, y: 44, attrs: { isNote: true, noteText: 'Hello' } })
+    expect(pasted).toMatchObject({ x: 58, y: 68, attrs: { isNote: true, noteText: 'Hello' } })
     expect(pasted.id).not.toBe('note-1')
     expect(pasted.modelNodeId).not.toBe('__diagram-note__:note-1')
     expect(selectedModelNodeIds.value).toEqual([pasted.modelNodeId])

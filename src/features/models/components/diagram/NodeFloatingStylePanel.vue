@@ -30,6 +30,8 @@ const props = defineProps<{
   /** modelNodeId for nodes, modelLinkId for edges. */
   modelEntityId: string
   isNote: boolean
+  /** Composite figures keep nodeShape; outer form is edited in the full panel. */
+  isComposite?: boolean
   componentOptions: Array<{ id: string; name: string }>
   componentId: string | null
   canRestoreStyle: boolean
@@ -435,7 +437,7 @@ function onDocumentKeydown(event: KeyboardEvent): void {
         </option>
       </select>
       <span v-if="hasComponentChoice" class="fsp-divider" />
-      <div class="fsp-shape">
+      <div v-if="!isComposite" class="fsp-shape">
         <button
           type="button"
           class="fsp-shape__trigger"

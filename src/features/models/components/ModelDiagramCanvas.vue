@@ -458,7 +458,6 @@ function updateFloatingStylePanel(
     elementIds,
     nodeInstances: props.activeDiagram?.parsedAttrs.instances.nodes ?? [],
     edgeInstances: props.activeDiagram?.parsedAttrs.instances.edges ?? [],
-    isCompositeInstance: instance => resolveDiagramNodeShape(getEffectiveStyle(instance)) === 'composite',
   })
   if (!target) {
     floatingStylePanel.value = null
@@ -490,6 +489,7 @@ const floatingStyleData = computed(() => {
       displayName: linkTypeName,
       modelEntityId: edgeInst.modelLinkId,
       isNote: false,
+      isComposite: false,
       style: getEffectiveEdgeStyle(edgeInst),
       componentId: null,
       componentOptions: [] as Array<{ id: string; name: string }>,
@@ -518,6 +518,7 @@ const floatingStyleData = computed(() => {
     displayName: getInstanceDisplayName(instance),
     modelEntityId: instance.modelNodeId,
     isNote: isNoteInstance(instance),
+    isComposite: resolveDiagramNodeShape(style) === 'composite',
     style,
     componentId,
     componentOptions,
@@ -4566,6 +4567,7 @@ defineExpose({
       :display-name="floatingStyleData.displayName"
       :model-entity-id="floatingStyleData.modelEntityId"
       :is-note="floatingStyleData.isNote"
+      :is-composite="floatingStyleData.isComposite"
       :component-options="floatingStyleData.componentOptions"
       :component-id="floatingStyleData.componentId"
       :can-restore-style="floatingStyleData.hasOverride"

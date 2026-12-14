@@ -50,6 +50,17 @@ describe('NodeFloatingStylePanel', () => {
     expect(wrapper.find('button[title="nodeStyle.restoreFromNotation"]').exists()).toBe(false)
   })
 
+  it('keeps composite figures editable without the shape switcher', () => {
+    const wrapper = mountPanel({
+      isComposite: true,
+      currentStyle: { nodeShape: 'composite', fillColor: '#abcdef' },
+    })
+    expect(wrapper.find('.floating-style-panel').exists()).toBe(true)
+    expect(wrapper.find('.fsp-shape__trigger').exists()).toBe(false)
+    expect(wrapper.findAll('input[type="color"]')).toHaveLength(3)
+    expect(wrapper.find('button[title="nodeStyle.expandStylePanel"]').exists()).toBe(true)
+  })
+
   it('emits merged fill/stroke changes from the color swatches', async () => {
     const currentStyle: DiagramStyle = { nodeShape: 'rectangle', labelColor: '#111111' }
     const wrapper = mountPanel({ currentStyle })

@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.26.11] - 2026-12-19
+
+### Changed
+
+- The app uses papirus 0.9.28: undoing a junction drag restores incident and edge-attached link geometry, and edge paths are flushed before history persist.
+
 ## [0.26.10] - 2026-12-14
 
 ### Fixed
